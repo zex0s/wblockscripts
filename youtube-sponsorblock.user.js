@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube SponsorBlock
 // @namespace    https://github.com/zex0s
-// @version      1.2.0
+// @version      1.2.1
 // @description  Skips sponsors and other segments using SponsorBlock data, colours them on the progress bar and shows a notice when it skips. Settings are in the player settings menu.
 // @match        https://www.youtube.com/*
 // @grant        none
@@ -368,14 +368,21 @@
   // rows carry data-zx-order and sit at the top of the settings menu in that
   // order, followed by one divider before YouTube's own rows. Every script runs
   // this same arrange(), so they agree and never move rows past each other.
+  // YouTube's menu list is a CSS table (icon, label, value columns), so the
+  // divider is a row of three cells, each painting its part of a 1px line
+  // through its middle. (Positioning inside a table row puts the line at the top
+  // of the menu in Safari.) The outer cells stop 4px short: a 12px inset overall.
   function zxDivider() {
     const d = document.createElement("div");
     d.className = "zx-divider";
     d.setAttribute("role", "separator");
-    d.style.cssText = "display: table-row; height: 17px; position: relative;";
-    const line = document.createElement("span");
-    line.style.cssText = "position: absolute; left: 12px; right: 12px; top: 8px; height: 1px; background: rgba(255, 255, 255, .2);";
-    d.append(line);
+    d.style.cssText = "display: table-row; height: 17px;";
+    const line = "linear-gradient(rgba(255, 255, 255, .2), rgba(255, 255, 255, .2))";
+    for (const bg of ["right center / calc(100% - 4px) 1px", "center / 100% 1px", "left center / calc(100% - 4px) 1px"]) {
+      const cell = document.createElement("div");
+      cell.style.cssText = `display: table-cell; height: 17px; padding: 0; background: ${line} ${bg} no-repeat;`;
+      d.append(cell);
+    }
     return d;
   }
   function zxArrange(list) {
