@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ytpip
 // @namespace    https://github.com/user/zex0s
-// @version      1.2.0
+// @version      1.2.1
 // @description  Enable Picture-in-Picture mode for YouTube videos
 // @match        *://*.youtube.com/*
 // @match        *://*.youtube-nocookie.com/*
@@ -104,7 +104,7 @@
     button.title = "Picture-in-Picture (PiPifier)";
     button.appendChild(createIcon());
     button.style.cssText =
-      "width: 48px; height: 100%; padding: 0; opacity: 1; display: flex; align-items: center; justify-content: center;";
+      "height: 100%; padding: 0; opacity: 1; display: flex; align-items: center; justify-content: center;";
     button.addEventListener("click", togglePiP);
 
     controls.insertBefore(button, controls.querySelector(".ytp-right-controls-right"));
