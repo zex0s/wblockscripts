@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube SponsorBlock
 // @namespace    https://github.com/zex0s
-// @version      1.2.3
+// @version      1.2.4
 // @description  Skips sponsors and other segments using SponsorBlock data, colours them on the progress bar and shows a notice when it skips. Settings are in the player settings menu.
 // @match        https://www.youtube.com/*
 // @grant        none
@@ -170,7 +170,9 @@
     if (!video || !progress || inAd() || !(video.duration > 0) || barMode === "off") return;
     const barRect = progress.getBoundingClientRect();
     if (!barRect.width) return;
-    const shown = segments.filter((s) => settings[s.cat]?.bar);
+    // Skipped segments drawn last, on top: where segments overlap, the bar shows
+    // the one that will actually be skipped (and named in the notice).
+    const shown = segments.filter((s) => settings[s.cat]?.bar).sort((a, b) => settings[a.cat].skip - settings[b.cat].skip);
     for (const list of progress.querySelectorAll(".ytp-progress-list")) {
       const r = list.getBoundingClientRect();
       const ch = { start: ((r.left - barRect.left) / barRect.width) * 100, width: (r.width / barRect.width) * 100 };
