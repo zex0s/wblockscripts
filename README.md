@@ -36,6 +36,12 @@ Stops the 0-9 keys (and numpad) from jumping the video to 0%-90% when pressed by
 
 Install: [youtube-disable-number-keys.user.js](https://raw.githubusercontent.com/zex0s/wblockscripts/main/youtube-disable-number-keys.user.js)
 
+## YouTube Hide Channel Watermark
+
+Hides the channel watermark (the small branding button in the bottom right of the player). To show it again, turn on **Channel watermark** in the player's settings menu.
+
+Install: [youtube-hide-watermark.user.js](https://raw.githubusercontent.com/zex0s/wblockscripts/main/youtube-hide-watermark.user.js)
+
 ## YouTube SponsorBlock
 
 Skips sponsors and other segments using [SponsorBlock](https://sponsor.ajay.app) data. Segments are coloured on the progress bar (the part you've already watched stays clear), and a notice shows when one is skipped. Settings are in the player's settings menu → **SponsorBlock**: for each category, choose its colour and whether it shows on the bar, is skipped, and shows a notice. **Notification position** picks which corner of the player the notice appears in. **Seek bar** chooses whether segments are hidden, shown (cleared as you watch past them), or shown over the red played part too.

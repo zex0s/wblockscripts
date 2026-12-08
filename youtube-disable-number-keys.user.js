@@ -1,11 +1,10 @@
 // ==UserScript==
 // @name         YouTube: disable 0-9 seek keys
-// @version      1.1.1
+// @version      1.1.2
 // @description  Stops the number keys (0-9, incl. numpad) from jumping the video to 0%-90%. Typing in search, comments etc. still works. Turn seeking back on in the player settings menu.
 // @match        *://*.youtube.com/*
 // @run-at       document-start
 // @grant        none
-// @inject-into  content
 // @downloadURL  https://raw.githubusercontent.com/zex0s/wblockscripts/main/youtube-disable-number-keys.user.js
 // @updateURL    https://raw.githubusercontent.com/zex0s/wblockscripts/main/youtube-disable-number-keys.user.js
 // ==/UserScript==
@@ -80,9 +79,12 @@ function keyboardIcon() {
 }
 
 // Keep our row right after YouTube's own toggles (Ambient mode, Annotations...),
-// even when YouTube adds or re-orders rows after the menu is built.
+// even when YouTube adds or re-orders rows after the menu is built. Toggles
+// from the other scripts (data-zx-toggle, e.g. Channel watermark) place
+// themselves after this one, so they're skipped here; otherwise two scripts
+// would keep moving past each other.
 function placeToggle(list, item) {
-  const toggles = list.querySelectorAll('.ytp-menuitem[role="menuitemcheckbox"]:not(.ytnk-item)');
+  const toggles = list.querySelectorAll('.ytp-menuitem[role="menuitemcheckbox"]:not([data-zx-toggle])');
   const after = toggles[toggles.length - 1];
   if (after) {
     if (after.nextElementSibling !== item) after.after(item);
@@ -100,6 +102,7 @@ function addToggle() {
 
   const item = document.createElement('div');
   item.className = 'ytp-menuitem ytnk-item';
+  item.dataset.zxToggle = '';
   item.setAttribute('role', 'menuitemcheckbox');
   item.setAttribute('aria-checked', String(seekEnabled));
   item.setAttribute('aria-label', 'Number key seeking');
