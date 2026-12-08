@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube SponsorBlock
 // @namespace    https://github.com/zex0s
-// @version      1.2.2
+// @version      1.2.3
 // @description  Skips sponsors and other segments using SponsorBlock data, colours them on the progress bar and shows a notice when it skips. Settings are in the player settings menu.
 // @match        https://www.youtube.com/*
 // @grant        none
@@ -51,17 +51,25 @@
     try {
       saved = JSON.parse(localStorage.getItem(STORE)) || {};
     } catch {}
+    // Settings saved before the current defaults (no _v) still carry the old
+    // "skip self-promotion" default: keep only their colours.
+    const old = saved._v !== DEFAULTS_VERSION;
     const s = {};
     for (const [k, d] of Object.entries(CATEGORIES)) {
-      s[k] = { color: d.color, bar: d.bar, skip: d.skip, notify: d.notify, ...saved[k] };
+      const mine = saved[k] || {};
+      s[k] = { color: d.color, bar: d.bar, skip: d.skip, notify: d.notify, ...(old ? { color: mine.color ?? d.color } : mine) };
     }
     return s;
   }
+  const DEFAULTS_VERSION = 2;
+
+  // The bar draws colours at 50% over YouTube's track; dots copy that look so they match.
+  const barColor = (c) => `linear-gradient(${c}80, ${c}80), rgba(255, 255, 255, .2)`;
 
   const settings = loadSettings();
 
   function saveSettings() {
-    localStorage.setItem(STORE, JSON.stringify(settings));
+    localStorage.setItem(STORE, JSON.stringify({ ...settings, _v: DEFAULTS_VERSION }));
   }
 
   // ==================== HELPERS ====================
@@ -351,7 +359,7 @@
       toast.getBoundingClientRect();
       toast.style.transition = "";
     }
-    toast.querySelector(".ytsb-dot").style.background = color;
+    toast.querySelector(".ytsb-dot").style.background = barColor(color);
     toast.querySelector(".ytp-speedmaster-label").textContent = text;
     toast.classList.add("ytsb-show");
     clearTimeout(toastTimer);
@@ -540,7 +548,7 @@
 
   function dot(color) {
     const d = el("span", { className: "ytsb-dot" });
-    d.style.background = color;
+    d.style.background = barColor(color);
     return d;
   }
 
