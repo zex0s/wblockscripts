@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube SponsorBlock
 // @namespace    https://github.com/zex0s
-// @version      1.0.1
+// @version      1.1.0
 // @description  Skips sponsors and other segments using SponsorBlock data, colours them on the progress bar and shows a notice when it skips. Settings are in the player settings menu.
 // @match        https://www.youtube.com/*
 // @grant        none
@@ -19,15 +19,17 @@
 
   const API = "https://sponsor.ajay.app/api/skipSegments/";
   const CATEGORIES = {
+    // Defaults: sponsors skipped and shown; self-promo, endcards and previews
+    // shown in the bar only; the rest off. Notify only matters once Skip is on.
     sponsor: { name: "Sponsor", color: "#00d400", bar: true, skip: true, notify: true },
-    selfpromo: { name: "Self-promotion", color: "#ffff00", bar: true, skip: true, notify: true },
-    interaction: { name: "Interaction reminder", color: "#cc00ff", bar: true, skip: true, notify: true },
-    intro: { name: "Intro", color: "#00ffff", bar: true, skip: false, notify: true },
+    selfpromo: { name: "Self-promotion", color: "#ffff00", bar: true, skip: false, notify: true },
+    interaction: { name: "Interaction reminder", color: "#cc00ff", bar: false, skip: false, notify: true },
+    intro: { name: "Intro", color: "#00ffff", bar: false, skip: false, notify: true },
     outro: { name: "Endcards/credits", color: "#0202ed", bar: true, skip: false, notify: true },
     preview: { name: "Preview/recap", color: "#008fd6", bar: true, skip: false, notify: true },
-    hook: { name: "Hook/greetings", color: "#395699", bar: true, skip: false, notify: true },
+    hook: { name: "Hook/greetings", color: "#395699", bar: false, skip: false, notify: true },
     filler: { name: "Filler tangent", color: "#7300ff", bar: false, skip: false, notify: true },
-    music_offtopic: { name: "Non-music section", color: "#ff9900", bar: true, skip: false, notify: true },
+    music_offtopic: { name: "Non-music section", color: "#ff9900", bar: false, skip: false, notify: true },
   };
   const STORE = "ytsb-settings";
   // "off" turns skip notices off for every category.
@@ -40,7 +42,7 @@
   const BAR_STORE = "ytsb-bar-mode";
   let barMode = BAR_MODES[localStorage.getItem(BAR_STORE)] ? localStorage.getItem(BAR_STORE) : "unplayed";
   const COUNTDOWN_STORE = "ytsb-countdown";
-  let countdown = localStorage.getItem(COUNTDOWN_STORE) === "true";
+  let countdown = localStorage.getItem(COUNTDOWN_STORE) !== "false"; // on by default
 
   // ==================== SETTINGS ====================
 
@@ -77,10 +79,10 @@
   }
 
   const CSS = `
-    #ytsb-bar { position: absolute; top: 0; left: 0; width: 100%; height: 100%; margin: 0; padding: 0; list-style: none;
-      pointer-events: none; z-index: 42; transform: scaleY(0.6); transition: transform .1s cubic-bezier(0, 0, .2, 1); }
-    .ytp-progress-bar:hover #ytsb-bar { transform: none; }
-    #ytsb-bar li { position: absolute; height: 100%; min-width: 1px; opacity: 0.5; }
+    /* Inside YouTube's track piece, above its played (34) and hover (35) layers. */
+    .ytsb-strip { position: absolute; top: 0; left: 0; width: 100%; height: 100%; margin: 0; padding: 0; list-style: none;
+      pointer-events: none; z-index: 36; }
+    .ytsb-strip li { position: absolute; top: 0; height: 100%; min-width: 1px; opacity: 0.5; }
     /* The pill itself is YouTube's hold-for-2x overlay (.ytp-speedmaster-user-edu); we only place it. */
     .ytsb-toast { position: absolute; z-index: 70; pointer-events: none; opacity: 0; transition: opacity .2s; }
     .ytsb-toast.ytsb-show { opacity: 1; }
@@ -146,44 +148,67 @@
 
   // ==================== PROGRESS BAR ====================
 
-  let bar = null;
+  // The colours are drawn inside YouTube's own track pieces (.ytp-progress-list,
+  // one per chapter), so they get exactly YouTube's thickness in every state:
+  // at rest, on hover, the taller hovered chapter, fullscreen. Positions are
+  // percentages of the whole bar mapped into each chapter piece.
+  let strips = [];
 
   function drawBar() {
+    for (const strip of strips) strip.remove();
+    strips = [];
     const video = mainVideo();
     const progress = document.querySelector("#movie_player .ytp-progress-bar");
-    bar ??= el("ul", { id: "ytsb-bar" });
-    bar.replaceChildren();
-    if (!video || !progress || inAd() || !(video.duration > 0) || barMode === "off") {
-      bar.remove();
-      return;
+    if (!video || !progress || inAd() || !(video.duration > 0) || barMode === "off") return;
+    const barRect = progress.getBoundingClientRect();
+    if (!barRect.width) return;
+    const shown = segments.filter((s) => settings[s.cat]?.bar);
+    for (const list of progress.querySelectorAll(".ytp-progress-list")) {
+      const r = list.getBoundingClientRect();
+      const ch = { start: ((r.left - barRect.left) / barRect.width) * 100, width: (r.width / barRect.width) * 100 };
+      if (!(ch.width > 0)) continue;
+      const strip = el("ul", { className: "ytsb-strip" });
+      for (const s of shown) {
+        const start = Math.max((s.start / video.duration) * 100, ch.start);
+        const end = Math.min((s.end / video.duration) * 100, ch.start + ch.width);
+        if (end <= start) continue;
+        const li = el("li", { title: CATEGORIES[s.cat].name });
+        li.style.backgroundColor = settings[s.cat].color;
+        li._start = start;
+        li._end = end;
+        li._ch = ch;
+        strip.append(li);
+      }
+      if (strip.children.length) {
+        list.append(strip);
+        strips.push(strip);
+      }
     }
-    if (bar.parentElement !== progress) progress.append(bar);
-    for (const s of segments) {
-      const c = settings[s.cat];
-      if (!c?.bar) continue;
-      const li = el("li", { title: CATEGORIES[s.cat].name });
-      li.style.backgroundColor = c.color;
-      li._start = (s.start / video.duration) * 100;
-      li._end = Math.min((s.end / video.duration) * 100, 100);
-      bar.append(li);
-    }
-    clipBar();
+    applyClip(video);
   }
 
-  // Hide whatever playback has already passed, so colour never sits on the red played part.
+  // Hide whatever playback has already passed, so colour never sits on the red
+  // played part (unless the seek bar mode says to show it over the red part).
+  function applyClip(video) {
+    const played = barMode === "all" ? 0 : (video.currentTime / video.duration) * 100;
+    for (const strip of strips) {
+      for (const li of strip.children) {
+        const from = Math.max(li._start, played);
+        li.style.display = from >= li._end ? "none" : "";
+        li.style.left = ((from - li._ch.start) / li._ch.width) * 100 + "%";
+        li.style.right = 100 - ((li._end - li._ch.start) / li._ch.width) * 100 + "%";
+      }
+    }
+  }
+
+  // On every time update: redraw if YouTube rebuilt its track (chapters loading,
+  // a new video), otherwise just move the clip.
   function clipBar() {
     const video = mainVideo();
-    if (!bar || !video || !(video.duration > 0) || barMode === "off") return;
-    if (!bar.isConnected || (!bar.children.length && segments.length && !inAd())) {
-      if (bar.isConnected || !inAd()) drawBar();
-      return;
-    }
-    const played = barMode === "all" ? 0 : (video.currentTime / video.duration) * 100;
-    for (const li of bar.children) {
-      li.style.display = played >= li._end ? "none" : "";
-      li.style.left = Math.max(li._start, played) + "%";
-      li.style.right = 100 - li._end + "%";
-    }
+    if (!video || !(video.duration > 0) || barMode === "off" || inAd()) return;
+    const wanted = segments.some((s) => settings[s.cat]?.bar);
+    if (strips.some((s) => !s.isConnected) || (wanted && !strips.length)) return drawBar();
+    applyClip(video);
   }
 
   // ==================== SKIPPING ====================
@@ -369,15 +394,17 @@
   }
 
   // Grow the main menu so our row isn't cut off (capped by the player height;
-  // past that, the list scrolls like YouTube's own long menus).
+  // past that, the list scrolls like YouTube's own long menus). Measures the
+  // whole list, bottom padding included: measuring to the last row left the
+  // menu 8px short, so it scrolled.
   function fitMenu(menu) {
     const item = menu.querySelector(".ytsb-item");
     if (!item || menu.querySelector(".ytp-panel-header")) return;
-    const over = item.getBoundingClientRect().bottom - menu.getBoundingClientRect().bottom;
+    const list = item.closest(".ytp-panel-menu");
+    const over = list.getBoundingClientRect().bottom - menu.getBoundingClientRect().bottom;
     const room = (player()?.clientHeight || 0) - 70 - menu.offsetHeight;
     const grow = Math.min(over, room);
     if (grow < 1) return;
-    const list = item.closest(".ytp-panel-menu");
     for (const n of [menu, list.closest(".ytp-panel"), list]) {
       if (n.style.height) n.style.height = parseFloat(n.style.height) + grow + "px";
     }
@@ -707,6 +734,12 @@
     clipBar();
   });
   onVideo("seeked", clipBar);
+  // Chapter pieces move when the player resizes (window, theatre, fullscreen).
+  let resizeTimer = 0;
+  window.addEventListener("resize", () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(drawBar, 150);
+  });
   document.addEventListener("yt-navigate-finish", checkVideo);
 
   // Reopening the settings menu starts from the main panel, like YouTube's own sub-menus.

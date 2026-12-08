@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         YouTube: disable 0-9 seek keys
-// @version      1.1.2
+// @version      1.1.3
 // @description  Stops the number keys (0-9, incl. numpad) from jumping the video to 0%-90%. Typing in search, comments etc. still works. Turn seeking back on in the player settings menu.
 // @match        *://*.youtube.com/*
 // @run-at       document-start
@@ -83,8 +83,11 @@ function keyboardIcon() {
 // from the other scripts (data-zx-toggle, e.g. Channel watermark) place
 // themselves after this one, so they're skipped here; otherwise two scripts
 // would keep moving past each other.
+// A "toggle" is any row with YouTube's on/off switch, whatever role it carries.
 function placeToggle(list, item) {
-  const toggles = list.querySelectorAll('.ytp-menuitem[role="menuitemcheckbox"]:not([data-zx-toggle])');
+  const toggles = [...list.children].filter(
+    r => r.querySelector('.ytp-menuitem-toggle-checkbox') && !r.hasAttribute('data-zx-toggle')
+  );
   const after = toggles[toggles.length - 1];
   if (after) {
     if (after.nextElementSibling !== item) after.after(item);
@@ -120,20 +123,6 @@ function addToggle() {
   content.append(toggle);
   item.append(icon, label, content);
 
-  const flip = e => {
-    e.stopPropagation();
-    seekEnabled = !seekEnabled;
-    localStorage.setItem(STORE, String(seekEnabled));
-    item.setAttribute('aria-checked', String(seekEnabled));
-  };
-  item.addEventListener('click', flip);
-  item.addEventListener('keydown', e => {
-    if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault();
-      flip(e);
-    }
-  });
-
   placeToggle(list, item);
 
   // YouTube re-sizes the menu every time it opens, without counting our row.
@@ -149,14 +138,33 @@ function addToggle() {
 function fitMenu(menu) {
   const list = menu.querySelector('.ytp-panel-menu');
   if (!list?.querySelector('.ytnk-item') || menu.querySelector('.ytp-panel-header')) return;
-  const last = list.lastElementChild;
-  const over = last.getBoundingClientRect().bottom - menu.getBoundingClientRect().bottom;
+  // The whole list, bottom padding included (to the last row left it 8px short).
+  const over = list.getBoundingClientRect().bottom - menu.getBoundingClientRect().bottom;
   const room = (document.getElementById('movie_player')?.clientHeight || 0) - 70 - menu.offsetHeight;
   const grow = Math.min(over, room);
   if (grow < 1) return;
   for (const n of [menu, list.closest('.ytp-panel'), list]) {
     if (n.style.height) n.style.height = parseFloat(n.style.height) + grow + 'px';
   }
+}
+
+// Clicks (and Enter/Space) on the row are handled at the top of the page, in the
+// capture phase, before any of YouTube's own menu handlers. Some YouTube menu
+// versions rebuild or copy rows and swallow clicks on rows they don't know;
+// this way the toggle works on whatever copy of the row is on screen.
+function flip() {
+  seekEnabled = !seekEnabled;
+  localStorage.setItem(STORE, String(seekEnabled));
+  document.querySelectorAll('.ytnk-item').forEach(r => r.setAttribute('aria-checked', String(seekEnabled)));
+}
+for (const type of ['click', 'keydown']) {
+  document.addEventListener(type, e => {
+    if (!(e.target instanceof Element) || !e.target.closest('.ytnk-item')) return;
+    if (type === 'keydown' && e.key !== 'Enter' && e.key !== ' ') return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    flip();
+  }, true);
 }
 
 // Also on opening the menu, in case it was built before this script ran.

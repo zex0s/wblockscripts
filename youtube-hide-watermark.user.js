@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         YouTube: hide channel watermark
-// @version      1.0
+// @version      1.0.1
 // @description  Hides the channel watermark (branding button) in the bottom right of the YouTube player. Show it again with the Channel watermark toggle in the player settings menu.
 // @match        *://*.youtube.com/*
 // @run-at       document-start
@@ -61,7 +61,8 @@ function watermarkIcon() {
 // when not. (Each script excludes only rows it should never follow, so they
 // can't keep swapping places.)
 function placeToggle(list, item) {
-  const toggles = list.querySelectorAll('.ytp-menuitem[role="menuitemcheckbox"]:not(.ytwm-item)');
+  // A "toggle" is any row with YouTube's on/off switch, whatever role it carries.
+  const toggles = [...list.children].filter(r => r.querySelector('.ytp-menuitem-toggle-checkbox') && r !== item);
   const after = toggles[toggles.length - 1];
   if (after) {
     if (after.nextElementSibling !== item) after.after(item);
@@ -97,20 +98,6 @@ function addToggle() {
   content.append(toggle);
   item.append(icon, label, content);
 
-  const flip = e => {
-    e.stopPropagation();
-    showWatermark = !showWatermark;
-    localStorage.setItem(STORE, String(showWatermark));
-    item.setAttribute('aria-checked', String(showWatermark));
-    apply();
-  };
-  item.addEventListener('click', flip);
-  item.addEventListener('keydown', e => {
-    if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault();
-      flip(e);
-    }
-  });
 
   placeToggle(list, item);
 
@@ -127,14 +114,34 @@ function addToggle() {
 function fitMenu(menu) {
   const list = menu.querySelector('.ytp-panel-menu');
   if (!list?.querySelector('.ytwm-item') || menu.querySelector('.ytp-panel-header')) return;
-  const last = list.lastElementChild;
-  const over = last.getBoundingClientRect().bottom - menu.getBoundingClientRect().bottom;
+  // The whole list, bottom padding included (to the last row left it 8px short).
+  const over = list.getBoundingClientRect().bottom - menu.getBoundingClientRect().bottom;
   const room = (document.getElementById('movie_player')?.clientHeight || 0) - 70 - menu.offsetHeight;
   const grow = Math.min(over, room);
   if (grow < 1) return;
   for (const n of [menu, list.closest('.ytp-panel'), list]) {
     if (n.style.height) n.style.height = parseFloat(n.style.height) + grow + 'px';
   }
+}
+
+// Clicks (and Enter/Space) on the row are handled at the top of the page, in the
+// capture phase, before any of YouTube's own menu handlers. Some YouTube menu
+// versions rebuild or copy rows and swallow clicks on rows they don't know;
+// this way the toggle works on whatever copy of the row is on screen.
+function flip() {
+  showWatermark = !showWatermark;
+  localStorage.setItem(STORE, String(showWatermark));
+  document.querySelectorAll('.ytwm-item').forEach(r => r.setAttribute('aria-checked', String(showWatermark)));
+  apply();
+}
+for (const type of ['click', 'keydown']) {
+  document.addEventListener(type, e => {
+    if (!(e.target instanceof Element) || !e.target.closest('.ytwm-item')) return;
+    if (type === 'keydown' && e.key !== 'Enter' && e.key !== ' ') return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    flip();
+  }, true);
 }
 
 // Also on opening the menu, in case it was built before this script ran
