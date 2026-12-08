@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ytpip
 // @namespace    https://github.com/user/zex0s
-// @version      1.3.0
+// @version      1.4.0
 // @description  Enable Picture-in-Picture mode for YouTube videos
 // @match        *://*.youtube.com/*
 // @match        *://*.youtube-nocookie.com/*
@@ -23,20 +23,19 @@
 (function () {
   "use strict";
 
-  // Outer frame copied from YouTube's subtitles button. Off: hollowed to a 2px
-  // edge with a filled mini-player. On: solid with the mini-player cut out,
-  // the same inversion the subtitles button does.
-  const FRAME =
-    "M21 3H3C2.46 3 1.96 3.21 1.58 3.58C1.21 3.96 1 4.46 1 5V19C1 19.53 1.21 20.03 1.58 20.41C1.96 20.78 2.46 21 3 21H21C21.53 21 22.03 20.78 22.41 20.41C22.78 20.03 23 19.53 23 19V5C23 4.46 22.78 3.96 22.41 3.58C22.03 3.21 21.53 3 21 3Z";
-  const HOLE = "M3 5V19H21V5H3Z";
-  const MINI =
-    "M12 11H18C18.55 11 19 11.45 19 12V16C19 16.55 18.55 17 18 17H12C11.45 17 11 16.55 11 16V12C11 11.45 11.45 11 12 11Z";
-  // A hole looks smaller than the same shape filled, so the cut-out is 0.5px
-  // bigger per side to match the filled mini-player.
-  const MINI_HOLE =
-    "M11.75 10.5H18.25A1.25 1.25 0 0 1 19.5 11.75V16.25A1.25 1.25 0 0 1 18.25 17.5H11.75A1.25 1.25 0 0 1 10.5 16.25V11.75A1.25 1.25 0 0 1 11.75 10.5Z";
-  const PATH_OFF = FRAME + HOLE + MINI;
-  const PATH_ON = FRAME + MINI_HOLE;
+  // YouTube's own miniplayer "Expand (i)" icon, turned 180° (FLIP) so the small
+  // window sits bottom-right with the arrow pointing out top-left. Same 24px
+  // grid and 22x18 frame as the other player icons.
+  // Off: small window outlined. On: small window filled, like subtitles fills in.
+  const FRAME_AND_ARROW =
+    "M21.20 3.01C21.69 3.06 22.15 3.29 22.48 3.65C22.81 4.02 23.00 4.50 23 5V11H21V5H3V19H13V21H3L2.79 20.99C2.33 20.94 1.91 20.73 1.58 20.41C1.26 20.08 1.05 19.66 1.01 19.20L1 19V5C0.99 4.50 1.18 4.02 1.51 3.65C1.84 3.29 2.30 3.06 2.79 3.01L3 3H21L21.20 3.01Z" +
+    "M21 13H15V19C15 19.26 15.10 19.51 15.29 19.70C15.48 19.89 15.73 20 16 20C16.26 20 16.51 19.89 16.70 19.70C16.89 19.51 17 19.26 17 19V16.41L21.29 20.70C21.38 20.80 21.49 20.87 21.61 20.93C21.73 20.98 21.87 21.01 22.00 21.01C22.13 21.01 22.26 20.98 22.39 20.93C22.51 20.88 22.62 20.81 22.71 20.71C22.81 20.62 22.88 20.51 22.93 20.39C22.98 20.26 23.01 20.13 23.01 20.00C23.01 19.87 22.98 19.73 22.93 19.61C22.87 19.49 22.80 19.38 22.70 19.29L18.41 15H21C21.26 15 21.51 14.89 21.70 14.70C21.89 14.51 22 14.26 22 14C22 13.73 21.89 13.48 21.70 13.29C21.51 13.10 21.26 13 21 13Z";
+  const SMALL_WINDOW =
+    "M12.10 6.00L12 6H5L4.89 6.00C4.65 6.03 4.42 6.14 4.25 6.33C4.09 6.51 3.99 6.75 4 7V12L4.00 12.10C4.02 12.33 4.12 12.54 4.29 12.70C4.45 12.86 4.66 12.97 4.89 12.99L5 13H12L12.10 12.99C12.33 12.97 12.54 12.87 12.70 12.70C12.87 12.54 12.97 12.33 12.99 12.10L13 12V7C13.00 6.75 12.90 6.51 12.74 6.32C12.57 6.14 12.34 6.03 12.10 6.00Z";
+  const SMALL_WINDOW_HOLE = "M6 11V8H11V11H6Z";
+  const PATH_OFF = FRAME_AND_ARROW + SMALL_WINDOW + SMALL_WINDOW_HOLE;
+  const PATH_ON = FRAME_AND_ARROW + SMALL_WINDOW;
+  const FLIP = "rotate(180 12 12)";
 
   // Built with createElementNS: YouTube's Trusted Types policy blocks innerHTML in Chrome.
   function createIcon() {
@@ -50,6 +49,7 @@
     path.setAttribute("d", PATH_OFF);
     path.setAttribute("fill", "white");
     path.setAttribute("fill-rule", "evenodd");
+    path.setAttribute("transform", FLIP);
     svg.appendChild(path);
     return svg;
   }
@@ -69,9 +69,14 @@
   // its classes. aria-hidden toggles it, with YouTube's own fade.
   let tooltip = null;
 
+  // YouTube's own buttons show no tooltip while a player menu (settings etc.) is open.
+  // .ytp-unmute is also a "popup" (the "Tap to unmute" button) but isn't a menu.
+  const menuOpen = (player) =>
+    [...player.querySelectorAll(".ytp-popup:not(.ytp-unmute)")].some((p) => getComputedStyle(p).display !== "none");
+
   function showTooltip(button) {
     const player = button.closest(".html5-video-player");
-    if (!player) return;
+    if (!player || menuOpen(player)) return;
     if (!tooltip) {
       const el = (tag, cls, text) => {
         const e = document.createElement(tag);

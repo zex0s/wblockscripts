@@ -32,6 +32,14 @@ Based on [PiPifier](https://github.com/arnoappenzeller/PiPifier) (MIT).
 
 ## YouTube Disable Number Keys
 
-Stops the 0-9 keys (and numpad) from jumping the video to 0%-90% when pressed by accident. Typing numbers in search, comments etc. still works.
+Stops the 0-9 keys (and numpad) from jumping the video to 0%-90% when pressed by accident. Typing numbers in search, comments etc. still works. To turn number-key seeking back on, use the **Number key seeking** toggle in the player's settings menu.
 
 Install: [youtube-disable-number-keys.user.js](https://raw.githubusercontent.com/zex0s/wblockscripts/main/youtube-disable-number-keys.user.js)
+
+## YouTube SponsorBlock
+
+Skips sponsors and other segments using [SponsorBlock](https://sponsor.ajay.app) data. Segments are coloured on the progress bar (the part you've already watched stays clear), and a notice shows when one is skipped. Settings are in the player's settings menu → **SponsorBlock**: for each category, choose its colour and whether it shows on the bar, is skipped, and shows a notice. **Notification position** picks which corner of the player the notice appears in. **Seek bar** chooses whether segments are hidden, shown (cleared as you watch past them), or shown over the red played part too.
+
+Install: [youtube-sponsorblock.user.js](https://raw.githubusercontent.com/zex0s/wblockscripts/main/youtube-sponsorblock.user.js)
+
+Segment data from SponsorBlock (CC BY-NC-SA 4.0). Only a 4-character hash prefix of the video ID is sent, not the ID itself.

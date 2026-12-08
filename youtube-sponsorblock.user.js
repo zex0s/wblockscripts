@@ -1,0 +1,734 @@
+// ==UserScript==
+// @name         YouTube SponsorBlock
+// @namespace    https://github.com/zex0s
+// @version      1.0.0
+// @description  Skips sponsors and other segments using SponsorBlock data, colours them on the progress bar and shows a notice when it skips. Settings are in the player's settings menu.
+// @match        https://www.youtube.com/*
+// @grant        none
+// @run-at       document-start
+// @license      MIT
+// @downloadURL  https://raw.githubusercontent.com/zex0s/wblockscripts/main/youtube-sponsorblock.user.js
+// @updateURL    https://raw.githubusercontent.com/zex0s/wblockscripts/main/youtube-sponsorblock.user.js
+// ==/UserScript==
+
+// Segment data comes from SponsorBlock (https://sponsor.ajay.app), CC BY-NC-SA 4.0.
+// Only the first 4 hex characters of the video ID's SHA-256 are sent, not the ID.
+
+(function () {
+  "use strict";
+
+  const API = "https://sponsor.ajay.app/api/skipSegments/";
+  const CATEGORIES = {
+    sponsor: { name: "Sponsor", color: "#00d400", bar: true, skip: true, notify: true },
+    selfpromo: { name: "Self-promotion", color: "#ffff00", bar: true, skip: true, notify: true },
+    interaction: { name: "Interaction reminder", color: "#cc00ff", bar: true, skip: true, notify: true },
+    intro: { name: "Intro", color: "#00ffff", bar: true, skip: false, notify: true },
+    outro: { name: "Endcards/credits", color: "#0202ed", bar: true, skip: false, notify: true },
+    preview: { name: "Preview/recap", color: "#008fd6", bar: true, skip: false, notify: true },
+    hook: { name: "Hook/greetings", color: "#395699", bar: true, skip: false, notify: true },
+    filler: { name: "Filler tangent", color: "#7300ff", bar: false, skip: false, notify: true },
+    music_offtopic: { name: "Non-music section", color: "#ff9900", bar: true, skip: false, notify: true },
+  };
+  const STORE = "ytsb-settings";
+  // "off" turns skip notices off for every category.
+  const POSITIONS = { off: "Off", "top-left": "Top left", "top-right": "Top right", "bottom-left": "Bottom left", "bottom-right": "Bottom right" };
+  const POSITION_STORE = "ytsb-position";
+  let position = POSITIONS[localStorage.getItem(POSITION_STORE)] ? localStorage.getItem(POSITION_STORE) : "top-right";
+  // How segments show on the seek bar (only categories with "Show in seek bar" on):
+  // off = none, unplayed = cleared as the red played part passes, all = also over the red part.
+  const BAR_MODES = { off: "Hidden", unplayed: "Show", all: "Show over red bar" };
+  const BAR_STORE = "ytsb-bar-mode";
+  let barMode = BAR_MODES[localStorage.getItem(BAR_STORE)] ? localStorage.getItem(BAR_STORE) : "unplayed";
+  const COUNTDOWN_STORE = "ytsb-countdown";
+  let countdown = localStorage.getItem(COUNTDOWN_STORE) === "true";
+
+  // ==================== SETTINGS ====================
+
+  function loadSettings() {
+    let saved = {};
+    try {
+      saved = JSON.parse(localStorage.getItem(STORE)) || {};
+    } catch {}
+    const s = {};
+    for (const [k, d] of Object.entries(CATEGORIES)) {
+      s[k] = { color: d.color, bar: d.bar, skip: d.skip, notify: d.notify, ...saved[k] };
+    }
+    return s;
+  }
+
+  const settings = loadSettings();
+
+  function saveSettings() {
+    localStorage.setItem(STORE, JSON.stringify(settings));
+  }
+
+  // ==================== HELPERS ====================
+
+  // Elements are built with createElement: YouTube's Trusted Types policy blocks innerHTML.
+  function el(tag, props = {}, ...children) {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(props)) {
+      if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+      else if (k in e) e[k] = v;
+      else e.setAttribute(k, v);
+    }
+    e.append(...children);
+    return e;
+  }
+
+  const CSS = `
+    #ytsb-bar { position: absolute; top: 0; left: 0; width: 100%; height: 100%; margin: 0; padding: 0; list-style: none;
+      pointer-events: none; z-index: 42; transform: scaleY(0.6); transition: transform .1s cubic-bezier(0, 0, .2, 1); }
+    .ytp-progress-bar:hover #ytsb-bar { transform: none; }
+    #ytsb-bar li { position: absolute; height: 100%; min-width: 1px; opacity: 0.5; }
+    /* The pill itself is YouTube's hold-for-2x overlay (.ytp-speedmaster-user-edu); we only place it. */
+    .ytsb-toast { position: absolute; z-index: 70; pointer-events: none; opacity: 0; transition: opacity .2s; }
+    .ytsb-toast.ytsb-show { opacity: 1; }
+    .ytsb-toast[data-pos^=top] { top: 0; }
+    .ytsb-toast[data-pos^=bottom] { bottom: 80px; }
+    .ytsb-toast[data-pos$=left] { left: 20px; }
+    .ytsb-toast[data-pos$=right] { right: 20px; }
+    .ytsb-toast .ytsb-dot { margin-right: 8px; }
+    .ytsb-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; }
+    .ytp-menuitem-icon > .ytsb-dot { width: 12px; height: 12px; margin: 6px; }
+    .ytsb-panel .ytp-menuitem-label { white-space: nowrap; } /* so the panel's natural width fits each label */    .ytsb-color { width: 28px; height: 18px; padding: 0; border: none; background: none; cursor: pointer; vertical-align: middle; }
+    .ytsb-color::-webkit-color-swatch-wrapper { padding: 0; }
+    .ytsb-color::-webkit-color-swatch { border: none; border-radius: 4px; }
+  `;
+
+  const player = () => document.getElementById("movie_player");
+  const mainVideo = () => document.querySelector("#movie_player video.html5-main-video");
+  const inAd = () => player()?.classList.contains("ad-showing") ?? false;
+
+  // ==================== SEGMENTS ====================
+
+  let videoId = null;
+  let segments = [];
+
+  function currentVideoId() {
+    const u = new URL(location.href);
+    return u.searchParams.get("v") || (u.pathname.match(/^\/(?:embed|live)\/([\w-]{11})/) || [])[1] || null;
+  }
+
+  async function loadSegments(id) {
+    segments = [];
+    drawBar();
+    try {
+      const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(id));
+      const prefix = [...new Uint8Array(hash).slice(0, 2)].map((b) => b.toString(16).padStart(2, "0")).join("");
+      const query =
+        "?categories=" + encodeURIComponent(JSON.stringify(Object.keys(CATEGORIES))) +
+        "&actionTypes=" + encodeURIComponent('["skip","mute"]');
+      const res = await fetch(API + prefix + query);
+      if (!res.ok) return; // 404: no segments for any video with this prefix
+      const data = await res.json();
+      if (id !== videoId) return; // navigated away meanwhile
+      const video = data.find((v) => v.videoID === id);
+      segments = (video?.segments || []).map((s) => ({
+        cat: s.category,
+        action: s.actionType,
+        start: s.segment[0],
+        end: s.segment[1],
+      }));
+      drawBar();
+    } catch (e) {
+      console.warn("[YouTube SponsorBlock]", e);
+    }
+  }
+
+  function checkVideo() {
+    const id = currentVideoId();
+    if (id && id !== videoId) {
+      videoId = id;
+      loadSegments(id);
+    }
+  }
+
+  // ==================== PROGRESS BAR ====================
+
+  let bar = null;
+
+  function drawBar() {
+    const video = mainVideo();
+    const progress = document.querySelector("#movie_player .ytp-progress-bar");
+    bar ??= el("ul", { id: "ytsb-bar" });
+    bar.replaceChildren();
+    if (!video || !progress || inAd() || !(video.duration > 0) || barMode === "off") {
+      bar.remove();
+      return;
+    }
+    if (bar.parentElement !== progress) progress.append(bar);
+    for (const s of segments) {
+      const c = settings[s.cat];
+      if (!c?.bar) continue;
+      const li = el("li", { title: CATEGORIES[s.cat].name });
+      li.style.backgroundColor = c.color;
+      li._start = (s.start / video.duration) * 100;
+      li._end = Math.min((s.end / video.duration) * 100, 100);
+      bar.append(li);
+    }
+    clipBar();
+  }
+
+  // Hide whatever playback has already passed, so colour never sits on the red played part.
+  function clipBar() {
+    const video = mainVideo();
+    if (!bar || !video || !(video.duration > 0) || barMode === "off") return;
+    if (!bar.isConnected || (!bar.children.length && segments.length && !inAd())) {
+      if (bar.isConnected || !inAd()) drawBar();
+      return;
+    }
+    const played = barMode === "all" ? 0 : (video.currentTime / video.duration) * 100;
+    for (const li of bar.children) {
+      li.style.display = played >= li._end ? "none" : "";
+      li.style.left = Math.max(li._start, played) + "%";
+      li.style.right = 100 - li._end + "%";
+    }
+  }
+
+  // ==================== SKIPPING ====================
+
+  let mutedState = null; // { wasMuted } while we're muting a segment
+
+  // Countdown before skip: in the 5 real seconds before a segment that will be
+  // skipped (and would show a notice), the notice counts down. The skip itself
+  // still happens when the segment starts.
+  const COUNTDOWN_SECONDS = 5;
+  let countdownText = ""; // what the bubble shows now; "" when no countdown
+
+  function updateCountdown(video, t) {
+    let next = null;
+    if (countdown && position !== "off") {
+      const ahead = COUNTDOWN_SECONDS * video.playbackRate; // media seconds in 5 real seconds
+      for (const s of segments) {
+        const c = settings[s.cat];
+        if (s.action !== "skip" || !c?.skip || !c.notify) continue;
+        if (s.start > t && s.start - t <= ahead && (!next || s.start < next.start)) next = s;
+      }
+    }
+    if (next) {
+      const n = Math.ceil((next.start - t) / video.playbackRate);
+      const text = `Skipping ${CATEGORIES[next.cat].name.toLowerCase()} in ${n}`;
+      if (text !== countdownText) {
+        countdownText = text;
+        showToast(settings[next.cat].color, text);
+      }
+    } else if (countdownText) {
+      countdownText = ""; // seeked away or turned off: drop the countdown
+      hideToast();
+    }
+  }
+
+  function tick() {
+    const video = mainVideo();
+    if (!video || inAd()) return;
+    const t = video.currentTime;
+    let muting = null;
+    for (const s of segments) {
+      if (!settings[s.cat]?.skip || t < s.start || t >= s.end - 0.05) continue;
+      if (s.action === "mute") {
+        muting = s;
+        continue;
+      }
+      video.currentTime = s.end;
+      countdownText = ""; // the same bubble now says "Skipped …"
+      notify(s, "Skipped");
+      return;
+    }
+    updateCountdown(video, t);
+    if (muting && !mutedState) {
+      mutedState = { wasMuted: video.muted };
+      video.muted = true;
+      notify(muting, "Muted");
+    } else if (!muting && mutedState) {
+      video.muted = mutedState.wasMuted;
+      mutedState = null;
+    }
+  }
+
+  // rAF while playing for a prompt skip; timeupdate covers background tabs, where rAF pauses.
+  let raf = 0;
+  function loop() {
+    tick();
+    raf = mainVideo()?.paused === false ? requestAnimationFrame(loop) : 0;
+  }
+
+  // ==================== NOTIFICATION ====================
+
+  let toastTimer = 0;
+
+  function notify(s, verb) {
+    if (settings[s.cat].notify) showToast(settings[s.cat].color, `${verb} ${CATEGORIES[s.cat].name.toLowerCase()}`);
+  }
+
+  // YouTube's ▶▶ icon from the hold-for-2x overlay.
+  function skipIcon() {
+    const NS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("fill", "currentColor");
+    svg.setAttribute("viewBox", "0 0 36 36");
+    const path = document.createElementNS(NS, "path");
+    path.setAttribute(
+      "d",
+      "M10 13.37v9.24c0 1.12 1.15 1.76 1.98 1.11l6.35-5.06v3.95c0 1.12 1.15 1.77 1.98 1.11L27.5 18l-7.18-5.73c-.83-.67-1.99-.02-1.99 1.1v3.95l-6.34-5.06c-.84-.66-1.99-.01-1.99 1.11Z"
+    );
+    svg.append(path);
+    return svg;
+  }
+
+  function showToast(color, text) {
+    const p = player();
+    if (!p) return;
+    let toast = p.querySelector(".ytsb-toast");
+    if (position === "off") {
+      toast?.classList.remove("ytsb-show");
+      return;
+    }
+    if (!toast) {
+      toast = el(
+        "div",
+        { className: "ytsb-toast", role: "status" },
+        el(
+          "div",
+          { className: "ytp-speedmaster-user-edu ytp-speedmaster-has-icon" },
+          el("span", { className: "ytsb-dot" }),
+          el("div", { className: "ytp-speedmaster-label" }),
+          el("div", { className: "ytp-speedmaster-icon" }, skipIcon())
+        )
+      );
+      p.append(toast);
+    }
+    if (toast.dataset.pos !== position) {
+      // Moving corners: hide instantly at the old spot, then fade in at the new one.
+      toast.style.transition = "none";
+      toast.classList.remove("ytsb-show");
+      toast.dataset.pos = position;
+      toast.getBoundingClientRect();
+      toast.style.transition = "";
+    }
+    toast.querySelector(".ytsb-dot").style.background = color;
+    toast.querySelector(".ytp-speedmaster-label").textContent = text;
+    toast.classList.add("ytsb-show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toast.classList.remove("ytsb-show"), 3000);
+  }
+
+  // ==================== SETTINGS MENU ====================
+
+  function hideToast() {
+    clearTimeout(toastTimer);
+    player()?.querySelector(".ytsb-toast")?.classList.remove("ytsb-show");
+  }
+
+  function icon() {
+    const NS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("width", "24");
+    svg.setAttribute("height", "24");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    const path = document.createElementNS(NS, "path");
+    path.setAttribute("d", "M4 6.5v11l7.5-5.5zM12.5 6.5v11l7.5-5.5z");
+    path.setAttribute("fill", "white");
+    svg.append(path);
+    return svg;
+  }
+
+  function skipCountText() {
+    const n = Object.values(settings).filter((c) => c.skip).length;
+    return `${n} skipping`;
+  }
+
+  function addMenuItem() {
+    const menu = document.querySelector("#movie_player .ytp-settings-menu");
+    const list = menu?.querySelector(".ytp-panel-menu");
+    if (!list || menu.querySelector(".ytp-panel-header") || list.querySelector(".ytsb-item")) return;
+    const item = el(
+      "div",
+      {
+        className: "ytp-menuitem ytsb-item",
+        role: "menuitem",
+        "aria-haspopup": "true", // YouTube's › arrow, like Quality and Playback speed
+        tabIndex: 0,
+        onclick: (e) => {
+          e.stopPropagation();
+          showPanel(menu, null);
+        },
+      },
+      el("div", { className: "ytp-menuitem-icon" }, icon()),
+      el("div", { className: "ytp-menuitem-label" }, "SponsorBlock"),
+      el("div", { className: "ytp-menuitem-content" }, skipCountText())
+    );
+    list.append(item);
+    // YouTube re-sizes the menu every time it opens, without counting our row.
+    if (!menu._ytsbObserved) {
+      menu._ytsbObserved = true;
+      new MutationObserver(() => fitMenu(menu)).observe(menu, { attributes: true, attributeFilter: ["style"] });
+    }
+    fitMenu(menu);
+  }
+
+  // Grow the main menu so our row isn't cut off (capped by the player height;
+  // past that, the list scrolls like YouTube's own long menus).
+  function fitMenu(menu) {
+    const item = menu.querySelector(".ytsb-item");
+    if (!item || menu.querySelector(".ytp-panel-header")) return;
+    const over = item.getBoundingClientRect().bottom - menu.getBoundingClientRect().bottom;
+    const room = (player()?.clientHeight || 0) - 70 - menu.offsetHeight;
+    const grow = Math.min(over, room);
+    if (grow < 1) return;
+    const list = item.closest(".ytp-panel-menu");
+    for (const n of [menu, list.closest(".ytp-panel"), list]) {
+      if (n.style.height) n.style.height = parseFloat(n.style.height) + grow + "px";
+    }
+  }
+
+  // A row built from YouTube's own menu classes. aria-haspopup gets YouTube's ›
+  // arrow; menuitemcheckbox + toggle-checkbox gets its on/off switch.
+  function menuRow({ label, icon, content, role = "menuitem", checked, popup, onclick }) {
+    const r = el(
+      "div",
+      {
+        className: "ytp-menuitem",
+        role,
+        tabIndex: 0,
+        onclick: (e) => {
+          e.stopPropagation();
+          onclick(r);
+        },
+        onkeydown: (e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            r.click();
+          }
+        },
+      },
+      // Icon and value cells only when used, like YouTube's own rows: an empty
+      // icon cell adds a gap on the left that Quality/Subtitles rows don't have.
+      ...(icon ? [el("div", { className: "ytp-menuitem-icon" }, icon)] : []),
+      el("div", { className: "ytp-menuitem-label" }, label),
+      ...(content ? [el("div", { className: "ytp-menuitem-content" }, content)] : [])
+    );
+    if (popup) r.setAttribute("aria-haspopup", "true");
+    if (checked !== undefined) r.setAttribute("aria-checked", String(checked));
+    return r;
+  }
+
+  // Player frame with a notice box in the chosen corner (none when off),
+  // drawn like YouTube's 24px menu icons.
+  function cornerIcon(pos) {
+    const x = pos.endsWith("left") ? 5 : 13;
+    const y = pos.startsWith("top") ? 7 : 13;
+    const box = pos === "off" ? "" : `M${x} ${y}h6v4h-6Z`;
+    const NS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("width", "24");
+    svg.setAttribute("height", "24");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    const path = document.createElementNS(NS, "path");
+    path.setAttribute("d", `M3 3h18a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm0 2v14h18V5H3Z${box}`);
+    path.setAttribute("fill", "white");
+    path.setAttribute("fill-rule", "evenodd");
+    svg.append(path);
+    return svg;
+  }
+
+  // A stopwatch.
+  function timerIcon() {
+    const NS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("width", "24");
+    svg.setAttribute("height", "24");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    const path = document.createElementNS(NS, "path");
+    path.setAttribute(
+      "d",
+      "M9 1h6v2H9ZM12 5a8 8 0 1 1 0 16a8 8 0 0 1 0-16Zm0 2a6 6 0 1 0 0 12a6 6 0 0 0 0-12Zm-1 2h2v5h-2Z"
+    );
+    path.setAttribute("fill", "white");
+    path.setAttribute("fill-rule", "evenodd");
+    svg.append(path);
+    return svg;
+  }
+
+  // A seek bar with its scrubber dot.
+  function seekBarIcon() {
+    const NS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("width", "24");
+    svg.setAttribute("height", "24");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    const path = document.createElementNS(NS, "path");
+    path.setAttribute("d", "M2 11h20v2H2ZM9 8.5a3.5 3.5 0 1 1 0 7a3.5 3.5 0 0 1 0-7Z");
+    path.setAttribute("fill", "white");
+    svg.append(path);
+    return svg;
+  }
+
+  function dot(color) {
+    const d = el("span", { className: "ytsb-dot" });
+    d.style.background = color;
+    return d;
+  }
+
+  function summary(c) {
+    if (c.skip) return "Skip";
+    if (c.bar) return "Show in bar";
+    return "Off";
+  }
+
+  // ---- Panel navigation, copying what YouTube does for its own sub-menus:
+  // the new panel starts off-screen (ytp-panel-animate-forward/back), then one
+  // frame later the menu gets ytp-popup-animating, the old panel slides out, the
+  // new one slides in and the menu animates to the new panel's size.
+
+  const ANIM_MS = 250; // YouTube removes the old panel after the same delay
+  const mainPanel = (menu) => menu.querySelector(".ytp-popup-content > .ytp-panel:not(.ytsb-panel)");
+
+  // Natural size, like YouTube's panels: .ytp-panel-menu is a CSS table that
+  // grows to fit its rows, so a fixed size would clip them. Height is capped by
+  // the player; past that the panel scrolls.
+  function fitPanel(panel) {
+    panel.style.width = "max-content";
+    panel.style.height = "auto";
+    const r = panel.getBoundingClientRect();
+    const size = { w: Math.ceil(r.width), h: Math.min(Math.ceil(r.height), (player()?.clientHeight || 400) - 70) };
+    panel.style.width = size.w + "px";
+    panel.style.height = size.h + "px";
+    return size;
+  }
+
+  function slide(menu, from, to, forward, size, done) {
+    if (menu.classList.contains("ytp-popup-animating")) return;
+    to.classList.add(forward ? "ytp-panel-animate-forward" : "ytp-panel-animate-back");
+    to.getBoundingClientRect(); // commit the off-screen start position
+    requestAnimationFrame(() => {
+      const leave = forward ? "ytp-panel-animate-back" : "ytp-panel-animate-forward";
+      menu.classList.add("ytp-popup-animating");
+      from.classList.add(leave);
+      to.classList.remove("ytp-panel-animate-forward", "ytp-panel-animate-back");
+      menu.style.width = size.w + "px";
+      menu.style.height = size.h + "px";
+      setTimeout(() => {
+        menu.classList.remove("ytp-popup-animating");
+        from.classList.remove(leave);
+        done();
+      }, ANIM_MS);
+    });
+  }
+
+  // view: null for the category list, or a category key for its options.
+  function showPanel(menu, view, forward = true) {
+    if (menu.classList.contains("ytp-popup-animating")) return;
+    const content = menu.querySelector(".ytp-popup-content");
+    const from = menu.querySelector(".ytsb-panel") || mainPanel(menu);
+    if (from === mainPanel(menu)) menu._ytsbMainSize = { w: menu.offsetWidth, h: menu.offsetHeight };
+
+    // Like YouTube's sub-menus, the whole header (arrow and title) goes back.
+    const back = el("button", { className: "ytp-button ytp-panel-back-button", "aria-label": "Back to previous menu" });
+    const header = el(
+      "div",
+      { className: "ytp-panel-header", onclick: () => (view ? showPanel(menu, null, false) : backToMain(menu)) },
+      el("div", { className: "ytp-panel-back-button-container" }, back),
+      el(
+        "span",
+        { className: "ytp-panel-title", role: "heading", "aria-level": "2" },
+        view === "position" ? "Notification position" : view === "seekbar" ? "Seek bar" : view ? CATEGORIES[view].name : "SponsorBlock"
+      )
+    );
+    header.style.cursor = "pointer";
+    const list = el("div", { className: "ytp-panel-menu", role: "menu" });
+
+    if (!view) {
+      list.append(
+        menuRow({
+          label: "Notification position",
+          icon: cornerIcon(position),
+          content: POSITIONS[position],
+          popup: true,
+          onclick: () => showPanel(menu, "position"),
+        }),
+        menuRow({ label: "Seek bar", icon: seekBarIcon(), content: BAR_MODES[barMode], popup: true, onclick: () => showPanel(menu, "seekbar") }),
+        menuRow({
+          label: "Countdown before skip",
+          icon: timerIcon(),
+          role: "menuitemcheckbox",
+          checked: countdown,
+          content: el("div", { className: "ytp-menuitem-toggle-checkbox" }),
+          onclick: (r) => {
+            countdown = !countdown;
+            localStorage.setItem(COUNTDOWN_STORE, String(countdown));
+            r.setAttribute("aria-checked", String(countdown));
+          },
+        })
+      );
+      for (const [k, d] of Object.entries(CATEGORIES)) {
+        list.append(
+          menuRow({ label: d.name, icon: dot(settings[k].color), content: summary(settings[k]), popup: true, onclick: () => showPanel(menu, k) })
+        );
+      }
+    } else if (view === "position" || view === "seekbar") {
+      // Radio rows like Quality's, but picking one stays on this page so you
+      // can try the options: a corner previews the notice, a seek bar mode
+      // redraws the bar.
+      const [options, current, pick] =
+        view === "position"
+          ? [
+              POSITIONS,
+              position,
+              (k) => {
+                position = k;
+                localStorage.setItem(POSITION_STORE, k);
+                showToast(settings.sponsor.color, "Preview");
+              },
+            ]
+          : [
+              BAR_MODES,
+              barMode,
+              (k) => {
+                barMode = k;
+                localStorage.setItem(BAR_STORE, k);
+                drawBar();
+              },
+            ];
+      for (const [k, label] of Object.entries(options)) {
+        list.append(
+          menuRow({
+            label,
+            role: "menuitemradio",
+            checked: k === current,
+            onclick: (picked) => {
+              for (const r of list.children) r.setAttribute("aria-checked", String(r === picked));
+              pick(k);
+            },
+          })
+        );
+      }
+    } else {
+      const c = settings[view];
+      const toggle = (key, label) =>
+        menuRow({
+          label,
+          role: "menuitemcheckbox",
+          checked: c[key],
+          content: el("div", { className: "ytp-menuitem-toggle-checkbox" }),
+          onclick: (r) => {
+            c[key] = !c[key];
+            r.setAttribute("aria-checked", String(c[key]));
+            saveSettings();
+            drawBar();
+          },
+        });
+      const picker = el("input", {
+        type: "color",
+        value: c.color,
+        className: "ytsb-color",
+        "aria-label": `${CATEGORIES[view].name} colour`,
+        oninput: () => {
+          c.color = picker.value;
+          saveSettings();
+          drawBar();
+        },
+        onclick: (e) => e.stopPropagation(),
+      });
+      list.append(
+        toggle("skip", "Skip"),
+        toggle("bar", "Show in seek bar"),
+        toggle("notify", "Show notification"),
+        menuRow({ label: "Colour", content: picker, onclick: () => picker.click() })
+      );
+    }
+
+    const panel = el("div", { className: "ytp-panel ytsb-panel" }, header, list);
+    panel.addEventListener("click", (e) => e.stopPropagation());
+    panel.classList.add(forward ? "ytp-panel-animate-forward" : "ytp-panel-animate-back"); // off-screen until the slide
+    content.append(panel);
+    slide(menu, from, panel, forward, fitPanel(panel), () => {
+      if (from.classList.contains("ytsb-panel")) from.remove();
+      else from.style.display = "none";
+    });
+  }
+
+  function updateItemCount(menu) {
+    const count = menu.querySelector(".ytsb-item .ytp-menuitem-content");
+    if (count) count.textContent = skipCountText();
+  }
+
+  // Back arrow on the category list: slide back to YouTube's main settings panel.
+  function backToMain(menu) {
+    const from = menu.querySelector(".ytsb-panel");
+    const main = mainPanel(menu);
+    if (!from || !main) return;
+    updateItemCount(menu);
+    main.style.display = "";
+    slide(menu, from, main, false, menu._ytsbMainSize, () => from.remove());
+  }
+
+  // Instant reset, for when the menu is reopened. Works from the DOM, so it
+  // can't lose track of an open panel.
+  function closePanel(menu) {
+    if (!menu.querySelector(".ytsb-panel")) return;
+    menu.querySelectorAll(".ytsb-panel").forEach((p) => p.remove());
+    menu.classList.remove("ytp-popup-animating");
+    const main = mainPanel(menu);
+    if (main) {
+      main.style.display = "";
+      main.classList.remove("ytp-panel-animate-forward", "ytp-panel-animate-back");
+    }
+    if (menu._ytsbMainSize) {
+      menu.style.width = menu._ytsbMainSize.w + "px";
+      menu.style.height = menu._ytsbMainSize.h + "px";
+    }
+    updateItemCount(menu);
+  }
+
+  // ==================== WIRING ====================
+
+  const onVideo = (type, fn) =>
+    document.addEventListener(type, (e) => e.target === mainVideo() && fn(), true);
+
+  onVideo("loadedmetadata", () => {
+    checkVideo();
+    drawBar();
+  });
+  onVideo("durationchange", drawBar);
+  onVideo("playing", () => {
+    if (!raf) loop();
+  });
+  onVideo("timeupdate", () => {
+    tick();
+    clipBar();
+  });
+  onVideo("seeked", clipBar);
+  document.addEventListener("yt-navigate-finish", checkVideo);
+
+  // Reopening the settings menu starts from the main panel, like YouTube's own sub-menus.
+  document.addEventListener(
+    "click",
+    (e) => {
+      if (e.target instanceof Element && e.target.closest(".ytp-settings-button")) {
+        document.querySelectorAll(".ytp-settings-menu").forEach(closePanel);
+        requestAnimationFrame(addMenuItem); // in case the menu was built before this script ran
+      }
+    },
+    true
+  );
+
+  let styled = false;
+  let pending = false;
+  new MutationObserver(() => {
+    if (pending) return;
+    pending = true;
+    requestAnimationFrame(() => {
+      pending = false;
+      if (!styled && document.head) {
+        document.head.append(el("style", {}, CSS));
+        styled = true;
+      }
+      addMenuItem();
+    });
+  }).observe(document.documentElement, { childList: true, subtree: true });
+})();
