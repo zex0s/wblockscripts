@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube SponsorBlock
 // @namespace    https://github.com/zex0s
-// @version      1.2.1
+// @version      1.2.2
 // @description  Skips sponsors and other segments using SponsorBlock data, colours them on the progress bar and shows a notice when it skips. Settings are in the player settings menu.
 // @match        https://www.youtube.com/*
 // @grant        none
@@ -185,13 +185,33 @@
       }
     }
     applyClip(video);
+    watchRed(progress);
   }
 
-  // Hide whatever playback has already passed, so colour never sits on the red
-  // played part (unless the seek bar mode says to show it over the red part).
+  // Re-clip whenever YouTube moves its red bar (playback, drag, click-to-seek).
+  let redBar = null;
+  const redObs = new MutationObserver((records) => {
+    const video = mainVideo();
+    if (video && strips.length && records.some((r) => r.target.classList?.contains("ytp-play-progress"))) applyClip(video);
+  });
+  function watchRed(progress) {
+    if (progress === redBar) return;
+    redObs.disconnect();
+    redBar = progress;
+    redObs.observe(progress, { attributes: true, attributeFilter: ["style"], subtree: true });
+  }
+
+  // Hide whatever the red played part covers, so colour never sits on it (unless
+  // the seek bar mode says to show it over the red part). Reads each chapter's
+  // own red piece, so it follows dragging and seeks the instant YouTube draws
+  // them, not when currentTime catches up.
   function applyClip(video) {
-    const played = barMode === "all" ? 0 : (video.currentTime / video.duration) * 100;
+    const fallback = (video.currentTime / video.duration) * 100;
     for (const strip of strips) {
+      const red = strip.parentElement?.querySelector(".ytp-play-progress");
+      const scale = parseFloat(red?.style.transform.match(/scaleX\(([\d.e-]+)\)/)?.[1]);
+      const ch = strip.firstElementChild?._ch;
+      const played = barMode === "all" ? 0 : scale >= 0 && ch ? ch.start + scale * ch.width : fallback;
       for (const li of strip.children) {
         const from = Math.max(li._start, played);
         li.style.display = from >= li._end ? "none" : "";
