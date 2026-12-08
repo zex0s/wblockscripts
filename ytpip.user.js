@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ytpip
 // @namespace    https://github.com/user/zex0s
-// @version      1.1.0
+// @version      1.2.0
 // @description  Enable Picture-in-Picture mode for YouTube videos
 // @match        *://*.youtube.com/*
 // @match        *://*.youtube-nocookie.com/*
@@ -23,12 +23,16 @@
 (function () {
   "use strict";
 
-  // Outer frame copied from YouTube's subtitles button, hollowed to a 2px edge
-  // like the cinema-mode button; filled mini-player in the bottom right.
-  const PIP_ICON_PATH =
-    "M21 3H3C2.46 3 1.96 3.21 1.58 3.58C1.21 3.96 1 4.46 1 5V19C1 19.53 1.21 20.03 1.58 20.41C1.96 20.78 2.46 21 3 21H21C21.53 21 22.03 20.78 22.41 20.41C22.78 20.03 23 19.53 23 19V5C23 4.46 22.78 3.96 22.41 3.58C22.03 3.21 21.53 3 21 3Z" +
-    "M3 5V19H21V5H3Z" +
+  // Outer frame copied from YouTube's subtitles button. Off: hollowed to a 2px
+  // edge with a filled mini-player. On: solid with the mini-player cut out,
+  // the same inversion the subtitles button does.
+  const FRAME =
+    "M21 3H3C2.46 3 1.96 3.21 1.58 3.58C1.21 3.96 1 4.46 1 5V19C1 19.53 1.21 20.03 1.58 20.41C1.96 20.78 2.46 21 3 21H21C21.53 21 22.03 20.78 22.41 20.41C22.78 20.03 23 19.53 23 19V5C23 4.46 22.78 3.96 22.41 3.58C22.03 3.21 21.53 3 21 3Z";
+  const HOLE = "M3 5V19H21V5H3Z";
+  const MINI =
     "M12 11H18C18.55 11 19 11.45 19 12V16C19 16.55 18.55 17 18 17H12C11.45 17 11 16.55 11 16V12C11 11.45 11.45 11 12 11Z";
+  const PATH_OFF = FRAME + HOLE + MINI;
+  const PATH_ON = FRAME + MINI;
 
   // Built with createElementNS: YouTube's Trusted Types policy blocks innerHTML in Chrome.
   function createIcon() {
@@ -39,11 +43,22 @@
     svg.setAttribute("height", "24");
     svg.setAttribute("viewBox", "0 0 24 24");
     const path = document.createElementNS(NS, "path");
-    path.setAttribute("d", PIP_ICON_PATH);
+    path.setAttribute("d", PATH_OFF);
     path.setAttribute("fill", "white");
     path.setAttribute("fill-rule", "evenodd");
     svg.appendChild(path);
     return svg;
+  }
+
+  function updateButton() {
+    const button = document.querySelector(".PiPifierButton");
+    if (!button) return;
+    const video = document.querySelector("video");
+    const on =
+      document.pictureInPictureElement != null ||
+      (video != null && video.webkitPresentationMode === "picture-in-picture");
+    button.querySelector("path").setAttribute("d", on ? PATH_ON : PATH_OFF);
+    button.setAttribute("aria-pressed", String(on));
   }
 
   async function togglePiP() {
@@ -93,10 +108,16 @@
     button.addEventListener("click", togglePiP);
 
     controls.insertBefore(button, controls.querySelector(".ytp-right-controls-right"));
+    updateButton();
   }
 
   function init() {
     addYouTubeButton();
+
+    // Capture phase so we hear these from any video, bubbling or not.
+    for (const type of ["enterpictureinpicture", "leavepictureinpicture", "webkitpresentationmodechanged"]) {
+      document.addEventListener(type, updateButton, true);
+    }
 
     const observer = new MutationObserver(() => {
       if (shouldAddButton()) {
