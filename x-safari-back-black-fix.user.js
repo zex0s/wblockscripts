@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         X: fix black feed after going back (Safari)
 // @namespace    http://tampermonkey.net/
-// @version      1.0
-// @description  After back-navigation X restores scroll, but Safari's async scrolling keeps a stale position so the feed shows black until you scroll. Re-sync it with a quick scroll jump.
+// @version      1.0.1
+// @description  After back-navigation X restores scroll, but async scrolling in Safari keeps a stale position so the feed shows black until you scroll. Re-sync it with a quick scroll jump.
 // @match        https://x.com/*
 // @match        https://twitter.com/*
 // @run-at       document-start

@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         YouTube SponsorBlock
 // @namespace    https://github.com/zex0s
-// @version      1.0.0
-// @description  Skips sponsors and other segments using SponsorBlock data, colours them on the progress bar and shows a notice when it skips. Settings are in the player's settings menu.
+// @version      1.0.1
+// @description  Skips sponsors and other segments using SponsorBlock data, colours them on the progress bar and shows a notice when it skips. Settings are in the player settings menu.
 // @match        https://www.youtube.com/*
 // @grant        none
 // @run-at       document-start
@@ -699,6 +699,10 @@
     if (!raf) loop();
   });
   onVideo("timeupdate", () => {
+    // Also picks up the video when this script started after it loaded:
+    // wBlock (Safari) injects scripts asynchronously, so "document-start" can
+    // arrive after loadedmetadata has already fired. Cheap: compares URL ids.
+    checkVideo();
     tick();
     clipBar();
   });
@@ -729,6 +733,7 @@
         styled = true;
       }
       addMenuItem();
+      if (mainVideo()?.readyState > 0) checkVideo(); // late start on a loaded, paused video
     });
   }).observe(document.documentElement, { childList: true, subtree: true });
 })();

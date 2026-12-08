@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube: disable 0-9 seek keys
-// @version      1.1
-// @description  Stops the number keys (0-9, incl. numpad) from jumping the video to 0%-90%. Typing in search, comments etc. still works. Turn seeking back on from the player's settings menu.
+// @version      1.1.1
+// @description  Stops the number keys (0-9, incl. numpad) from jumping the video to 0%-90%. Typing in search, comments etc. still works. Turn seeking back on in the player settings menu.
 // @match        *://*.youtube.com/*
 // @run-at       document-start
 // @grant        none
