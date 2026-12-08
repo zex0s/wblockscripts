@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube SponsorBlock
 // @namespace    https://github.com/zex0s
-// @version      1.1.0
+// @version      1.2.0
 // @description  Skips sponsors and other segments using SponsorBlock data, colours them on the progress bar and shows a notice when it skips. Settings are in the player settings menu.
 // @match        https://www.youtube.com/*
 // @grant        none
@@ -364,27 +364,50 @@
     return `${n} skipping`;
   }
 
+  // ---- Shared with the other zx YouTube scripts (number keys, watermark): their
+  // rows carry data-zx-order and sit at the top of the settings menu in that
+  // order, followed by one divider before YouTube's own rows. Every script runs
+  // this same arrange(), so they agree and never move rows past each other.
+  function zxDivider() {
+    const d = document.createElement("div");
+    d.className = "zx-divider";
+    d.setAttribute("role", "separator");
+    d.style.cssText = "display: table-row; height: 17px; position: relative;";
+    const line = document.createElement("span");
+    line.style.cssText = "position: absolute; left: 12px; right: 12px; top: 8px; height: 1px; background: rgba(255, 255, 255, .2);";
+    d.append(line);
+    return d;
+  }
+  function zxArrange(list) {
+    const ours = [...list.querySelectorAll(":scope > [data-zx-order]")].sort((a, b) => a.dataset.zxOrder - b.dataset.zxOrder);
+    if (!ours.length) return;
+    const dividers = list.querySelectorAll(":scope > .zx-divider");
+    dividers.forEach((d, i) => i > 0 && d.remove());
+    const want = [...ours, dividers[0] || zxDivider()];
+    if (!want.every((node, i) => list.children[i] === node)) list.prepend(...want);
+  }
+
   function addMenuItem() {
     const menu = document.querySelector("#movie_player .ytp-settings-menu");
     const list = menu?.querySelector(".ytp-panel-menu");
-    if (!list || menu.querySelector(".ytp-panel-header") || list.querySelector(".ytsb-item")) return;
+    if (!list || menu.querySelector(".ytp-panel-header")) return;
+    if (list.querySelector(".ytsb-item")) return zxArrange(list);
     const item = el(
       "div",
       {
-        className: "ytp-menuitem ytsb-item",
+        className: "ytp-menuitem ytsb-item ytsb-act",
         role: "menuitem",
         "aria-haspopup": "true", // YouTube's › arrow, like Quality and Playback speed
         tabIndex: 0,
-        onclick: (e) => {
-          e.stopPropagation();
-          showPanel(menu, null);
-        },
       },
       el("div", { className: "ytp-menuitem-icon" }, icon()),
       el("div", { className: "ytp-menuitem-label" }, "SponsorBlock"),
       el("div", { className: "ytp-menuitem-content" }, skipCountText())
     );
+    item.dataset.zxOrder = "1";
+    item._ytsbActivate = () => showPanel(menu, null);
     list.append(item);
+    zxArrange(list);
     // YouTube re-sizes the menu every time it opens, without counting our row.
     if (!menu._ytsbObserved) {
       menu._ytsbObserved = true;
@@ -412,23 +435,15 @@
 
   // A row built from YouTube's own menu classes. aria-haspopup gets YouTube's ›
   // arrow; menuitemcheckbox + toggle-checkbox gets its on/off switch.
+  // Rows are activated by the document-level handler at the end of the script
+  // (see "Clicks"), through r._ytsbActivate.
   function menuRow({ label, icon, content, role = "menuitem", checked, popup, onclick }) {
     const r = el(
       "div",
       {
-        className: "ytp-menuitem",
+        className: "ytp-menuitem ytsb-act",
         role,
         tabIndex: 0,
-        onclick: (e) => {
-          e.stopPropagation();
-          onclick(r);
-        },
-        onkeydown: (e) => {
-          if (e.key === "Enter" || e.key === " ") {
-            e.preventDefault();
-            r.click();
-          }
-        },
       },
       // Icon and value cells only when used, like YouTube's own rows: an empty
       // icon cell adds a gap on the left that Quality/Subtitles rows don't have.
@@ -438,6 +453,7 @@
     );
     if (popup) r.setAttribute("aria-haspopup", "true");
     if (checked !== undefined) r.setAttribute("aria-checked", String(checked));
+    r._ytsbActivate = () => onclick(r);
     return r;
   }
 
@@ -558,7 +574,7 @@
     const back = el("button", { className: "ytp-button ytp-panel-back-button", "aria-label": "Back to previous menu" });
     const header = el(
       "div",
-      { className: "ytp-panel-header", onclick: () => (view ? showPanel(menu, null, false) : backToMain(menu)) },
+      { className: "ytp-panel-header ytsb-act" },
       el("div", { className: "ytp-panel-back-button-container" }, back),
       el(
         "span",
@@ -567,6 +583,7 @@
       )
     );
     header.style.cursor = "pointer";
+    header._ytsbActivate = () => (view ? showPanel(menu, null, false) : backToMain(menu));
     const list = el("div", { className: "ytp-panel-menu", role: "menu" });
 
     if (!view) {
@@ -741,6 +758,31 @@
     resizeTimer = setTimeout(drawBar, 150);
   });
   document.addEventListener("yt-navigate-finish", checkVideo);
+
+  // Clicks: our rows (.ytsb-act) are activated here, in the capture phase at the
+  // document, before any of YouTube's menu handlers. Some YouTube menu versions
+  // rebuild or copy rows and swallow clicks on rows they don't know. The colour
+  // picker input is left to open itself.
+  for (const type of ["click", "keydown"]) {
+    document.addEventListener(
+      type,
+      (e) => {
+        if (!(e.target instanceof Element) || e.target.matches("input")) return;
+        const row = e.target.closest(".ytsb-act");
+        if (!row) return;
+        if (type === "keydown" && e.key !== "Enter" && e.key !== " ") return;
+        const activate =
+          row._ytsbActivate ||
+          // A copy of the main SponsorBlock row made by YouTube has no handler of its own.
+          (row.classList.contains("ytsb-item") && (() => showPanel(row.closest(".ytp-settings-menu"), null)));
+        if (!activate) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        activate();
+      },
+      true
+    );
+  }
 
   // Reopening the settings menu starts from the main panel, like YouTube's own sub-menus.
   document.addEventListener(

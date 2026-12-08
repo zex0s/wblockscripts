@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         YouTube: hide channel watermark
-// @version      1.0.2
+// @version      1.1.0
 // @description  Hides the channel watermark (branding button) in the bottom right of the YouTube player. Show it again with the Channel watermark toggle in the player settings menu.
 // @match        *://*.youtube.com/*
 // @run-at       document-start
@@ -54,33 +54,38 @@ function watermarkIcon() {
   return svg;
 }
 
-// Custom toggles from these scripts carry data-zx-toggle and keep a fixed
-// order after YouTube's own toggles: Number key seeking, then this one. This
-// row goes after the last toggle that is not itself, so it settles after
-// Number key seeking when that script is installed, or after YouTube's toggles
-// when not. (Each script excludes only rows it should never follow, so they
-// can't keep swapping places.)
-function placeToggle(list, item) {
-  // A "toggle" is any row with YouTube's on/off switch, whatever role it carries.
-  const toggles = [...list.children].filter(r => r.querySelector('.ytp-menuitem-toggle-checkbox') && r !== item);
-  const after = toggles[toggles.length - 1];
-  if (after) {
-    if (after.nextElementSibling !== item) after.after(item);
-  } else if (list.firstElementChild !== item) {
-    list.prepend(item);
-  }
+// ---- Shared with the other zx YouTube scripts (SponsorBlock, number keys):
+// their rows carry data-zx-order and sit at the top of the settings menu in
+// that order, followed by one divider before YouTube's own rows. Every script
+// runs this same arrange(), so they agree and never move rows past each other.
+function zxDivider() {
+  const d = document.createElement('div');
+  d.className = 'zx-divider';
+  d.setAttribute('role', 'separator');
+  d.style.cssText = 'display: table-row; height: 17px; position: relative;';
+  const line = document.createElement('span');
+  line.style.cssText = 'position: absolute; left: 12px; right: 12px; top: 8px; height: 1px; background: rgba(255, 255, 255, .2);';
+  d.append(line);
+  return d;
+}
+function zxArrange(list) {
+  const ours = [...list.querySelectorAll(':scope > [data-zx-order]')].sort((a, b) => a.dataset.zxOrder - b.dataset.zxOrder);
+  if (!ours.length) return;
+  const dividers = list.querySelectorAll(':scope > .zx-divider');
+  dividers.forEach((d, i) => i > 0 && d.remove());
+  const want = [...ours, dividers[0] || zxDivider()];
+  if (!want.every((node, i) => list.children[i] === node)) list.prepend(...want);
 }
 
 function addToggle() {
   const menu = document.querySelector('#movie_player .ytp-settings-menu');
   const list = menu?.querySelector('.ytp-panel-menu');
   if (!list || menu.querySelector('.ytp-panel-header')) return;
-  const existing = list.querySelector('.ytwm-item');
-  if (existing) return placeToggle(list, existing);
+  if (list.querySelector('.ytwm-item')) return zxArrange(list);
 
   const item = document.createElement('div');
   item.className = 'ytp-menuitem ytwm-item';
-  item.dataset.zxToggle = '';
+  item.dataset.zxOrder = '3';
   item.setAttribute('role', 'menuitemcheckbox');
   item.setAttribute('aria-checked', String(showWatermark));
   item.setAttribute('aria-label', 'Channel watermark');
@@ -98,8 +103,8 @@ function addToggle() {
   content.append(toggle);
   item.append(icon, label, content);
 
-
-  placeToggle(list, item);
+  list.append(item);
+  zxArrange(list);
 
   // YouTube re-sizes the menu every time it opens, without counting our row.
   if (!menu._ytwmObserved) {

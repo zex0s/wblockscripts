@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         YouTube: disable 0-9 seek keys
-// @version      1.1.3
+// @version      1.2.0
 // @description  Stops the number keys (0-9, incl. numpad) from jumping the video to 0%-90%. Typing in search, comments etc. still works. Turn seeking back on in the player settings menu.
 // @match        *://*.youtube.com/*
 // @run-at       document-start
@@ -78,34 +78,38 @@ function keyboardIcon() {
   return svg;
 }
 
-// Keep our row right after YouTube's own toggles (Ambient mode, Annotations...),
-// even when YouTube adds or re-orders rows after the menu is built. Toggles
-// from the other scripts (data-zx-toggle, e.g. Channel watermark) place
-// themselves after this one, so they're skipped here; otherwise two scripts
-// would keep moving past each other.
-// A "toggle" is any row with YouTube's on/off switch, whatever role it carries.
-function placeToggle(list, item) {
-  const toggles = [...list.children].filter(
-    r => r.querySelector('.ytp-menuitem-toggle-checkbox') && !r.hasAttribute('data-zx-toggle')
-  );
-  const after = toggles[toggles.length - 1];
-  if (after) {
-    if (after.nextElementSibling !== item) after.after(item);
-  } else if (list.firstElementChild !== item) {
-    list.prepend(item);
-  }
+// ---- Shared with the other zx YouTube scripts (SponsorBlock, watermark): their
+// rows carry data-zx-order and sit at the top of the settings menu in that
+// order, followed by one divider before YouTube's own rows. Every script runs
+// this same arrange(), so they agree and never move rows past each other.
+function zxDivider() {
+  const d = document.createElement('div');
+  d.className = 'zx-divider';
+  d.setAttribute('role', 'separator');
+  d.style.cssText = 'display: table-row; height: 17px; position: relative;';
+  const line = document.createElement('span');
+  line.style.cssText = 'position: absolute; left: 12px; right: 12px; top: 8px; height: 1px; background: rgba(255, 255, 255, .2);';
+  d.append(line);
+  return d;
+}
+function zxArrange(list) {
+  const ours = [...list.querySelectorAll(':scope > [data-zx-order]')].sort((a, b) => a.dataset.zxOrder - b.dataset.zxOrder);
+  if (!ours.length) return;
+  const dividers = list.querySelectorAll(':scope > .zx-divider');
+  dividers.forEach((d, i) => i > 0 && d.remove());
+  const want = [...ours, dividers[0] || zxDivider()];
+  if (!want.every((node, i) => list.children[i] === node)) list.prepend(...want);
 }
 
 function addToggle() {
   const menu = document.querySelector('#movie_player .ytp-settings-menu');
   const list = menu?.querySelector('.ytp-panel-menu');
   if (!list || menu.querySelector('.ytp-panel-header')) return;
-  const existing = list.querySelector('.ytnk-item');
-  if (existing) return placeToggle(list, existing);
+  if (list.querySelector('.ytnk-item')) return zxArrange(list);
 
   const item = document.createElement('div');
   item.className = 'ytp-menuitem ytnk-item';
-  item.dataset.zxToggle = '';
+  item.dataset.zxOrder = '2';
   item.setAttribute('role', 'menuitemcheckbox');
   item.setAttribute('aria-checked', String(seekEnabled));
   item.setAttribute('aria-label', 'Number key seeking');
@@ -123,7 +127,8 @@ function addToggle() {
   content.append(toggle);
   item.append(icon, label, content);
 
-  placeToggle(list, item);
+  list.append(item);
+  zxArrange(list);
 
   // YouTube re-sizes the menu every time it opens, without counting our row.
   if (!menu._ytnkObserved) {
