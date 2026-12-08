@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         YouTube: hide channel watermark
-// @version      1.0.1
+// @version      1.0.2
 // @description  Hides the channel watermark (branding button) in the bottom right of the YouTube player. Show it again with the Channel watermark toggle in the player settings menu.
 // @match        *://*.youtube.com/*
 // @run-at       document-start
@@ -42,11 +42,11 @@ function watermarkIcon() {
   svg.setAttribute('height', '24');
   svg.setAttribute('viewBox', '0 0 24 24');
   const path = document.createElementNS(NS, 'path');
-  // Player frame (same 22x18 outline as the subtitles icon) with a round
-  // channel badge in the bottom right.
+  // Player frame (same 22x18 outline as the subtitles icon) with a small solid
+  // square badge in the bottom right: 5x5, corner radius 1, 2px in from the frame.
   path.setAttribute(
     'd',
-    'M3 3h18a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm0 2v14h18V5H3Zm14.5 7a2.5 2.5 0 1 1 0 5a2.5 2.5 0 0 1 0-5Z'
+    'M3 3h18a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm0 2v14h18V5H3Zm12 7h3a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1h-3a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1Z'
   );
   path.setAttribute('fill', 'white');
   path.setAttribute('fill-rule', 'evenodd');
