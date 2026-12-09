@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         YouTube SponsorBlock
 // @namespace    https://github.com/zex0s
-// @version      1.3.0
-// @description  Skips sponsors and other segments using SponsorBlock data, colours them on the progress bar and shows a notice when it skips. Settings are in the player settings menu.
+// @version      1.4.0
+// @description  Skips sponsors and other segments using SponsorBlock data, automatically or with a skip button, colours them on the progress bar and shows a notice when it skips. Settings are in the player settings menu.
 // @match        https://www.youtube.com/*
 // @grant        none
 // @run-at       document-start
@@ -20,20 +20,29 @@
   const API = "https://sponsor.ajay.app/api/skipSegments/";
   const CATEGORIES = {
     // Defaults: sponsors skipped and shown; self-promo, endcards and previews
-    // shown in the bar only; the rest off. Notify only matters once Skip is on.
-    sponsor: { name: "Sponsor", color: "#00d400", bar: true, skip: true, notify: true },
-    selfpromo: { name: "Self-promotion", color: "#ffff00", bar: true, skip: false, notify: true },
-    interaction: { name: "Interaction reminder", color: "#cc00ff", bar: false, skip: false, notify: true },
-    intro: { name: "Intro", color: "#00ffff", bar: false, skip: false, notify: true },
-    outro: { name: "Endcards/credits", color: "#0202ed", bar: true, skip: false, notify: true },
-    preview: { name: "Preview/recap", color: "#008fd6", bar: true, skip: false, notify: true },
-    hook: { name: "Hook/greetings", color: "#395699", bar: false, skip: false, notify: true },
-    filler: { name: "Filler tangent", color: "#7300ff", bar: false, skip: false, notify: true },
-    music_offtopic: { name: "Non-music section", color: "#ff9900", bar: false, skip: false, notify: true },
+    // shown in the bar only; the rest off. Notices are on for all of them unless
+    // Notification position is Off.
+    sponsor: { name: "Sponsor", color: "#00d400", bar: true, skip: true },
+    selfpromo: { name: "Self-promotion", color: "#ffff00", bar: true, skip: false },
+    interaction: { name: "Interaction reminder", color: "#cc00ff", bar: false, skip: false },
+    intro: { name: "Intro", color: "#00ffff", bar: false, skip: false },
+    outro: { name: "Endcards/credits", color: "#0202ed", bar: true, skip: false },
+    preview: { name: "Preview/recap", color: "#008fd6", bar: true, skip: false },
+    hook: { name: "Hook/greetings", color: "#395699", bar: false, skip: false },
+    filler: { name: "Filler tangent", color: "#7300ff", bar: false, skip: false },
+    music_offtopic: { name: "Non-music section", color: "#ff9900", bar: false, skip: false },
   };
   const STORE = "ytsb-settings";
   // "off" turns skip notices off for every category.
-  const POSITIONS = { off: "Off", "top-left": "Top left", "top-right": "Top right", "bottom-left": "Bottom left", "bottom-right": "Bottom right" };
+  const POSITIONS = {
+    off: "Off",
+    "top-left": "Top left",
+    "top-middle": "Top middle",
+    "top-right": "Top right",
+    "bottom-left": "Bottom left",
+    "bottom-middle": "Bottom middle",
+    "bottom-right": "Bottom right",
+  };
   const POSITION_STORE = "ytsb-position";
   let position = POSITIONS[localStorage.getItem(POSITION_STORE)] ? localStorage.getItem(POSITION_STORE) : "top-right";
   // How segments show on the seek bar (only categories with "Show in seek bar" on):
@@ -57,7 +66,7 @@
     const s = {};
     for (const [k, d] of Object.entries(CATEGORIES)) {
       const mine = saved[k] || {};
-      s[k] = { color: d.color, bar: d.bar, skip: d.skip, notify: d.notify, ...(old ? { color: mine.color ?? d.color } : mine) };
+      s[k] = { color: d.color, bar: d.bar, skip: d.skip, manual: false,...(old ? { color: mine.color ?? d.color } : mine) };
     }
     return s;
   }
@@ -67,6 +76,10 @@
   const barColor = (c) => `linear-gradient(${c}80, ${c}80), rgba(255, 255, 255, .2)`;
 
   const settings = loadSettings();
+  // Skipped one way or the other: automatically (skip) or with the skip button (manual).
+  const skips = (cat) => !!(settings[cat]?.skip || settings[cat]?.manual);
+  const SKIP_MODES = { off: "No skip", manual: "Manual skip", auto: "Auto skip" };
+  const skipMode = (c) => (c.skip ? "auto" : c.manual ? "manual" : "off");
 
   function saveSettings() {
     localStorage.setItem(STORE, JSON.stringify({ ...settings, _v: DEFAULTS_VERSION }));
@@ -89,24 +102,41 @@
   const CSS = `
     /* Inside YouTube's track piece, above its played (34) and hover (35) layers. */
     .ytsb-strip { position: absolute; top: 0; left: 0; width: 100%; height: 100%; margin: 0; padding: 0; list-style: none;
-      pointer-events: none; z-index: 36; }
-    .ytsb-strip li { position: absolute; top: 0; height: 100%; min-width: 1px; opacity: 0.5; }
+      pointer-events: none; z-index: 36; opacity: 0.5; }
+    /* Opaque inside the 50% strip, so where segments overlap the top one covers the rest instead of mixing. */
+    .ytsb-strip li { position: absolute; top: 0; height: 100%; min-width: 1px; }
     /* The pill itself is YouTube's hold-for-2x overlay (.ytp-speedmaster-user-edu); we only place it. */
     .ytsb-toast { position: absolute; z-index: 70; pointer-events: none; opacity: 0; transition: opacity .2s; }
     .ytsb-toast.ytsb-show { opacity: 1; }
     /* Faint edge, and a timer fill that sweeps left to right until the notice ends. */
     .ytsb-toast .ytp-speedmaster-user-edu { position: relative; overflow: hidden; isolation: isolate;
       box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14); }
+    /* Skip button, like YouTube's skip-ad / Netflix's skip intro: above the controls, lower when they hide. */
+    .ytsb-skip { position: absolute; right: 12px; bottom: 80px; z-index: 71; display: flex; align-items: center; gap: 4px;
+      height: 40px; padding: 0 12px 0 18px; border: none; border-radius: 20px; cursor: pointer;
+      background: rgba(0, 0, 0, .6); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14); color: #fff;
+      font: 500 14px "YouTube Sans", Roboto, Arial, sans-serif; white-space: nowrap;
+      opacity: 0; pointer-events: none; transition: opacity .2s, bottom .25s, background-color .1s, color .1s; }
+    .ytsb-skip.ytsb-show { opacity: 1; pointer-events: auto; }
+    .ytsb-skip:hover, .ytsb-skip:focus-visible { background: rgba(255, 255, 255, .9); color: #0f0f0f; outline: none; }
+    .ytsb-skip svg { width: 24px; height: 24px; fill: currentColor; }
+    .ytp-autohide .ytsb-skip { bottom: 24px; }
     .ytsb-fill { position: absolute; inset: 0; z-index: -1; background: rgba(255, 255, 255, .08);
       transform-origin: left; transform: scaleX(0); }
     .ytsb-toast[data-pos^=top] { top: 0; }
     .ytsb-toast[data-pos^=bottom] { bottom: 80px; }
     .ytsb-toast[data-pos$=left] { left: 20px; }
     .ytsb-toast[data-pos$=right] { right: 20px; }
+    .ytsb-toast[data-pos$=middle] { left: 50%; transform: translateX(-50%); }
     .ytsb-toast .ytsb-dot { margin-right: 8px; }
     .ytsb-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; }
     .ytp-menuitem-icon > .ytsb-dot { width: 12px; height: 12px; margin: 6px; }
-    .ytsb-panel .ytp-menuitem-label { white-space: nowrap; } /* so the panel's natural width fits each label */    .ytsb-color { width: 28px; height: 18px; padding: 0; border: none; background: none; cursor: pointer; vertical-align: middle; }
+    .ytsb-panel .ytp-menuitem-label { white-space: nowrap; } /* so the panel's natural width fits each label */
+    /* Text-only rows start where the icons do in rows that have one (16px in). */
+    .ytsb-panel .ytp-menuitem:not([role=menuitemradio]) > .ytp-menuitem-label:first-child { padding-left: 8px; }
+    /* Hover painted on the cells, which carry YouTube's 8px end radii: a table row's own background stays square. */
+    .ytsb-act.ytp-menuitem:hover { background-color: transparent; }
+    .ytsb-act.ytp-menuitem:hover > * { background-color: rgba(255, 255, 255, .1); }    .ytsb-color { width: 28px; height: 18px; padding: 0; border: none; background: none; cursor: pointer; vertical-align: middle; }
     .ytsb-color::-webkit-color-swatch-wrapper { padding: 0; }
     .ytsb-color::-webkit-color-swatch { border: none; border-radius: 4px; }
   `;
@@ -144,7 +174,7 @@
         action: s.actionType,
         start: s.segment[0],
         end: s.segment[1],
-      }));
+      })).sort((a, b) => a.start - b.start); // the first match while playing is the earliest-starting one
       drawBar();
     } catch (e) {
       console.warn("[YouTube SponsorBlock]", e);
@@ -175,9 +205,10 @@
     if (!video || !progress || inAd() || !(video.duration > 0) || barMode === "off") return;
     const barRect = progress.getBoundingClientRect();
     if (!barRect.width) return;
-    // Skipped segments drawn last, on top: where segments overlap, the bar shows
-    // the one that will actually be skipped (and named in the notice).
-    const shown = segments.filter((s) => settings[s.cat]?.bar).sort((a, b) => settings[a.cat].skip - settings[b.cat].skip);
+    // Where segments overlap, the bar shows on top the one that will actually be
+    // skipped and named in the notice or skip button: skipped ones over the rest,
+    // and among those the earliest-starting, which is the one acted on.
+    const shown = segments.filter((s) => settings[s.cat]?.bar).sort((a, b) => skips(a.cat) - skips(b.cat) || b.start - a.start);
     for (const list of progress.querySelectorAll(".ytp-progress-list")) {
       const r = list.getBoundingClientRect();
       const ch = { start: ((r.left - barRect.left) / barRect.width) * 100, width: (r.width / barRect.width) * 100 };
@@ -251,7 +282,7 @@
   let mutedState = null; // { wasMuted } while we're muting a segment
 
   // Countdown before skip: in the 5 real seconds before a segment that will be
-  // skipped (and would show a notice), the notice counts down. The skip itself
+  // auto skipped, the notice counts down. The skip itself
   // still happens when the segment starts.
   const COUNTDOWN_SECONDS = 5;
   let countdownText = ""; // what the bubble shows now; "" when no countdown
@@ -262,7 +293,7 @@
       const ahead = COUNTDOWN_SECONDS * video.playbackRate; // media seconds in 5 real seconds
       for (const s of segments) {
         const c = settings[s.cat];
-        if (s.action !== "skip" || !c?.skip || !c.notify) continue;
+        if (s.action !== "skip" || !c?.skip) continue; // auto skip only: a skip button skips nothing by itself
         if (s.start > t && s.start - t <= ahead && (!next || s.start < next.start)) next = s;
       }
     }
@@ -295,6 +326,7 @@
       notify(s, "Skipped");
       return;
     }
+    updateSkipButton(t);
     updateCountdown(video, t);
     if (muting && !mutedState) {
       mutedState = { wasMuted: video.muted };
@@ -304,6 +336,45 @@
       video.muted = mutedState.wasMuted;
       mutedState = null;
     }
+  }
+
+  // ==================== SKIP BUTTON ====================
+  // Shown for the whole of a segment whose category has "Skip button" on.
+
+  let buttonSeg = null;
+
+  function updateSkipButton(t) {
+    const p = player();
+    if (!p) return;
+    const seg = segments.find((s) => s.action === "skip" && settings[s.cat]?.manual && t >= s.start && t < s.end - 0.05) || null;
+    let b = p.querySelector(".ytsb-skip");
+    if (seg === buttonSeg && (b || !seg)) return;
+    buttonSeg = seg;
+    if (!b) {
+      const NS = "http://www.w3.org/2000/svg";
+      const svg = document.createElementNS(NS, "svg");
+      svg.setAttribute("viewBox", "0 0 24 24");
+      const path = document.createElementNS(NS, "path");
+      path.setAttribute("d", "M5 18l10-6L5 6v12ZM17 6v12h2V6h-2Z"); // ▶| like YouTube's skip-ad button
+      svg.append(path);
+      b = el("button", { className: "ytsb-skip ytsb-act", type: "button" }, el("span"), svg);
+      // Keep presses away from the player: a press there pauses, a hold plays at 2x.
+      for (const type of ["mousedown", "mouseup", "pointerdown", "pointerup", "touchstart", "dblclick"]) {
+        b.addEventListener(type, (e) => e.stopPropagation());
+      }
+      b._ytsbActivate = () => {
+        const video = mainVideo();
+        const s = buttonSeg;
+        b.blur(); // so Space and the other player keys go back to the player
+        if (!video || !s) return;
+        video.currentTime = s.end;
+        notify(s, "Skipped");
+        updateSkipButton(s.end);
+      };
+      p.append(b);
+    }
+    if (seg) b.firstChild.textContent = `Skip ${CATEGORIES[seg.cat].name.toLowerCase()}`;
+    b.classList.toggle("ytsb-show", !!seg);
   }
 
   // rAF while playing for a prompt skip; timeupdate covers background tabs, where rAF pauses.
@@ -318,7 +389,7 @@
   let toastTimer = 0;
 
   function notify(s, verb) {
-    if (settings[s.cat].notify) showToast(settings[s.cat].color, `${verb} ${CATEGORIES[s.cat].name.toLowerCase()}`);
+    showToast(settings[s.cat].color, `${verb} ${CATEGORIES[s.cat].name.toLowerCase()}`);
   }
 
   // YouTube's ▶▶ icon from the hold-for-2x overlay.
@@ -403,7 +474,7 @@
   }
 
   function skipCountText() {
-    const n = Object.values(settings).filter((c) => c.skip).length;
+    const n = Object.keys(settings).filter(skips).length;
     return `${n} skipping`;
   }
 
@@ -510,7 +581,7 @@
   // Player frame with a notice box in the chosen corner (none when off),
   // drawn like YouTube's 24px menu icons.
   function cornerIcon(pos) {
-    const x = pos.endsWith("left") ? 5 : 13;
+    const x = pos.endsWith("left") ? 5 : pos.endsWith("middle") ? 9 : 13;
     const y = pos.startsWith("top") ? 7 : 13;
     const box = pos === "off" ? "" : `M${x} ${y}h6v4h-6Z`;
     const NS = "http://www.w3.org/2000/svg";
@@ -568,7 +639,7 @@
   }
 
   function summary(c) {
-    if (c.skip) return "Skip";
+    if (c.skip || c.manual) return SKIP_MODES[skipMode(c)];
     if (c.bar) return "Show in bar";
     return "Off";
   }
@@ -591,6 +662,9 @@
     const size = { w: Math.ceil(r.width), h: Math.min(Math.ceil(r.height), (player()?.clientHeight || 400) - 70) };
     panel.style.width = size.w + "px";
     panel.style.height = size.h + "px";
+    // Capped height means a scrollbar, which would otherwise eat into the rows and clip their right ends.
+    size.w += panel.offsetWidth - panel.clientWidth;
+    panel.style.width = size.w + "px";
     return size;
   }
 
@@ -613,8 +687,10 @@
     });
   }
 
-  // view: null for the category list, or a category key for its options.
+  // view: null for the category list, a category key for its options,
+  // "skip:<category>" for its skip choice, or "position" / "seekbar".
   function showPanel(menu, view, forward = true) {
+    const skipCat = view?.startsWith("skip:") ? view.slice(5) : null;
     if (menu.classList.contains("ytp-popup-animating")) return;
     const content = menu.querySelector(".ytp-popup-content");
     const from = menu.querySelector(".ytsb-panel") || mainPanel(menu);
@@ -629,11 +705,11 @@
       el(
         "span",
         { className: "ytp-panel-title", role: "heading", "aria-level": "2" },
-        view === "position" ? "Notification position" : view === "seekbar" ? "Seek bar" : view ? CATEGORIES[view].name : "SponsorBlock"
+        view === "position" ? "Notification position" : view === "seekbar" ? "Seek bar" : skipCat ? "Skip" : view ? CATEGORIES[view].name : "SponsorBlock"
       )
     );
     header.style.cursor = "pointer";
-    header._ytsbActivate = () => (view ? showPanel(menu, null, false) : backToMain(menu));
+    header._ytsbActivate = () => (skipCat ? showPanel(menu, skipCat, false) : view ? showPanel(menu, null, false) : backToMain(menu));
     const list = el("div", { className: "ytp-panel-menu", role: "menu" });
 
     if (!view) {
@@ -664,12 +740,22 @@
           menuRow({ label: d.name, icon: dot(settings[k].color), content: summary(settings[k]), popup: true, onclick: () => showPanel(menu, k) })
         );
       }
-    } else if (view === "position" || view === "seekbar") {
+    } else if (view === "position" || view === "seekbar" || skipCat) {
       // Radio rows like Quality's, but picking one stays on this page so you
       // can try the options: a corner previews the notice, a seek bar mode
       // redraws the bar.
-      const [options, current, pick] =
-        view === "position"
+      const [options, current, pick] = skipCat
+        ? [
+            SKIP_MODES,
+            skipMode(settings[skipCat]),
+            (k) => {
+              settings[skipCat].skip = k === "auto";
+              settings[skipCat].manual = k === "manual";
+              saveSettings();
+              drawBar();
+            },
+          ]
+        : view === "position"
           ? [
               POSITIONS,
               position,
@@ -729,9 +815,8 @@
         onclick: (e) => e.stopPropagation(),
       });
       list.append(
-        toggle("skip", "Skip"),
+        menuRow({ label: "Skip", content: SKIP_MODES[skipMode(c)], popup: true, onclick: () => showPanel(menu, "skip:" + view) }),
         toggle("bar", "Show in seek bar"),
-        toggle("notify", "Show notification"),
         menuRow({ label: "Colour", content: picker, onclick: () => picker.click() })
       );
     }
