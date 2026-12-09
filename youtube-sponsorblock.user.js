@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube SponsorBlock
 // @namespace    https://github.com/zex0s
-// @version      1.4.0
+// @version      1.4.1
 // @description  Skips sponsors and other segments using SponsorBlock data, automatically or with a skip button, colours them on the progress bar and shows a notice when it skips. Settings are in the player settings menu.
 // @match        https://www.youtube.com/*
 // @grant        none
@@ -532,7 +532,10 @@
     // YouTube re-sizes the menu every time it opens, without counting our row.
     if (!menu._ytsbObserved) {
       menu._ytsbObserved = true;
-      new MutationObserver(() => fitMenu(menu)).observe(menu, { attributes: true, attributeFilter: ["style"] });
+      new MutationObserver(() => {
+        keepPanelSize(menu);
+        fitMenu(menu);
+      }).observe(menu, { attributes: true, attributeFilter: ["style"] });
     }
     fitMenu(menu);
   }
@@ -552,6 +555,16 @@
     for (const n of [menu, list.closest(".ytp-panel"), list]) {
       if (n.style.height) n.style.height = parseFloat(n.style.height) + grow + "px";
     }
+  }
+
+  // YouTube sizes the menu to its own main panel again on seeks (so on every
+  // skip) and other updates, even while one of our panels is open: that cut
+  // our panel off with no way to scroll. Put the open panel's size back.
+  function keepPanelSize(menu) {
+    const panel = menu.querySelector(".ytsb-panel");
+    if (!panel || menu.classList.contains("ytp-popup-animating")) return;
+    if (menu.style.width !== panel.style.width) menu.style.width = panel.style.width;
+    if (menu.style.height !== panel.style.height) menu.style.height = panel.style.height;
   }
 
   // A row built from YouTube's own menu classes. aria-haspopup gets YouTube's ›
@@ -723,7 +736,7 @@
         }),
         menuRow({ label: "Seek bar", icon: seekBarIcon(), content: BAR_MODES[barMode], popup: true, onclick: () => showPanel(menu, "seekbar") }),
         menuRow({
-          label: "Countdown before skip",
+          label: "Countdown before Auto skip",
           icon: timerIcon(),
           role: "menuitemcheckbox",
           checked: countdown,
