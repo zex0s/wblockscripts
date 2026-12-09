@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube SponsorBlock
 // @namespace    https://github.com/zex0s
-// @version      1.5.2
+// @version      1.6.0
 // @description  Skips sponsors and other segments using SponsorBlock data, automatically or with a skip button, colours them on the progress bar and shows a notice when it skips. Settings are in the player settings menu.
 // @match        https://www.youtube.com/*
 // @grant        none
@@ -112,15 +112,24 @@
     .ytsb-toast .ytp-speedmaster-user-edu { position: relative; overflow: hidden; isolation: isolate;
       box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14); }
     /* Skip button, like YouTube's skip-ad / Netflix's skip intro: above the controls, lower when they hide. */
-    .ytsb-skip { position: absolute; right: 12px; bottom: 80px; z-index: 71; display: flex; align-items: center; gap: 4px;
+    .ytsb-skipwrap { position: absolute; right: 12px; bottom: 80px; z-index: 71; display: flex; align-items: center; gap: 8px;
+      opacity: 0; pointer-events: none; transition: opacity .2s, bottom .25s; }
+    .ytsb-skipwrap.ytsb-show { opacity: 1; pointer-events: auto; }
+    .ytp-autohide .ytsb-skipwrap { bottom: 24px; }
+    .ytsb-skip { display: flex; align-items: center; gap: 4px;
       height: 40px; padding: 0 12px 0 18px; border: none; border-radius: 20px; cursor: pointer;
       background: rgba(0, 0, 0, .6); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14); color: #fff;
-      font: 500 14px "YouTube Sans", Roboto, Arial, sans-serif; white-space: nowrap;
-      opacity: 0; pointer-events: none; transition: opacity .2s, bottom .25s, background-color .1s, color .1s; }
-    .ytsb-skip.ytsb-show { opacity: 1; pointer-events: auto; }
-    .ytsb-skip:hover, .ytsb-skip:focus-visible { background: rgba(255, 255, 255, .9); color: #0f0f0f; outline: none; }
+      font: 500 14px "YouTube Sans", Roboto, Arial, sans-serif; white-space: nowrap; transition: background-color .1s, color .1s; }
     .ytsb-skip svg { width: 24px; height: 24px; fill: currentColor; }
-    .ytp-autohide .ytsb-skip { bottom: 24px; }
+    /* Dismiss (x) beside it: hidden until the pointer is over the button group, so the player stays clean. */
+    .ytsb-dismiss { display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0;
+      border: none; border-radius: 50%; cursor: pointer; background: rgba(0, 0, 0, .6);
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14); color: #fff;
+      opacity: 0; transform: scale(.8); transition: opacity .2s, transform .2s, background-color .1s, color .1s; }
+    .ytsb-dismiss svg { width: 18px; height: 18px; fill: currentColor; }
+    .ytsb-skipwrap:hover .ytsb-dismiss, .ytsb-dismiss:focus-visible { opacity: 1; transform: none; }
+    .ytsb-skip:hover, .ytsb-skip:focus-visible, .ytsb-dismiss:hover, .ytsb-dismiss:focus-visible {
+      background: rgba(255, 255, 255, .9); color: #0f0f0f; outline: none; }
     /* Both texts are our own spans in one grid cell (so the width never changes and YouTube's label styles
        can't touch their animation); on hover the countdown rolls up and out, Cancel rolls in. */
     .ytsb-toast .ytsb-labels { display: grid; overflow: hidden; }
@@ -139,7 +148,9 @@
     .ytsb-fill { position: absolute; inset: 0; z-index: -1; background: rgba(255, 255, 255, .08);
       transform-origin: left; transform: scaleX(0); }
     .ytsb-toast[data-pos^=top] { top: 0; }
-    .ytsb-toast[data-pos^=bottom] { bottom: 80px; }
+    .ytsb-toast[data-pos^=bottom] { bottom: 80px; transition: opacity .2s, bottom .25s; }
+    /* A bottom-right notice moves up above the skip button while it shows (they would sit on top of each other). */
+    .ytsb-has-skip:not(.ytp-autohide) .ytsb-toast[data-pos=bottom-right] { bottom: 128px; }
     .ytsb-toast[data-pos$=left] { left: 20px; }
     .ytsb-toast[data-pos$=right] { right: 20px; }
     .ytsb-toast[data-pos$=middle] { left: 50%; transform: translateX(-50%); }
@@ -175,6 +186,7 @@
   async function loadSegments(id) {
     segments = [];
     cancelled.clear();
+    dismissed.clear();
     drawBar();
     try {
       const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(id));
@@ -316,6 +328,7 @@
   function rearm(video, t) {
     const ahead = COUNTDOWN_SECONDS * video.playbackRate;
     for (const s of cancelled) if (t >= s.end || t < s.start - ahead) cancelled.delete(s);
+    for (const s of dismissed) if (t >= s.end || t < s.start) dismissed.delete(s);
   }
 
   function cancelCountdown() {
@@ -363,7 +376,8 @@
         muting = s;
         continue;
       }
-      video.currentTime = s.end;
+      // Overlapping auto skip segments go in one jump, so one notice and no second skip right after.
+      video.currentTime = chainEnd(s, isAuto);
       countdownText = ""; // the same bubble now says "Skipped …"
       notify(s, "Skipped");
       return;
@@ -385,38 +399,125 @@
 
   let buttonSeg = null;
 
+  // Segments that skip by themselves (auto skip, not cancelled this pass).
+  const isAuto = (s) => s.action === "skip" && settings[s.cat]?.skip && !cancelled.has(s);
+  // Segments whose skip button was dismissed (x), for this pass only: like a
+  // cancelled auto skip, leaving the segment brings the button back next time.
+  const dismissed = new Set();
+  // Segments the skip button is for: manual skip, and auto skip cancelled this pass; not dismissed.
+  const hasButton = (s) =>
+    s.action === "skip" && !dismissed.has(s) && (settings[s.cat]?.manual || (settings[s.cat]?.skip && cancelled.has(s)));
+  // Any segment that is skipped one way or the other.
+  const isSkippable = (s) => s.action === "skip" && (settings[s.cat]?.skip || settings[s.cat]?.manual);
+
+  // Where seg runs into other segments matching pred (overlapping, or chained
+  // one into the next), the end of the whole run: a skip lands past all of
+  // them at once instead of inside the next one.
+  function chainEnd(seg, pred) {
+    let end = seg.end;
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const s of segments) {
+        if (pred(s) && s.start <= end && s.end > end) {
+          end = s.end;
+          grew = true;
+        }
+      }
+    }
+    return end;
+  }
+
   function updateSkipButton(t) {
     const p = player();
     if (!p) return;
-    const seg = segments.find((s) => s.action === "skip" && settings[s.cat]?.manual && t >= s.start && t < s.end - 0.05) || null;
-    let b = p.querySelector(".ytsb-skip");
-    if (seg === buttonSeg && (b || !seg)) return;
+    // One button even where segments overlap: the earliest-starting one here,
+    // the same one the bar shows on top.
+    const seg = segments.find((s) => hasButton(s) && t >= s.start && t < s.end - 0.05) || null;
+    p.classList.toggle("ytsb-has-skip", !!seg); // lets a bottom-right notice move up out of its way
+    let wrap = p.querySelector(".ytsb-skipwrap");
+    if (seg === buttonSeg && (wrap || !seg)) return;
     buttonSeg = seg;
-    if (!b) {
+    if (!wrap) {
       const NS = "http://www.w3.org/2000/svg";
-      const svg = document.createElementNS(NS, "svg");
-      svg.setAttribute("viewBox", "0 0 24 24");
-      const path = document.createElementNS(NS, "path");
-      path.setAttribute("d", "M5 18l10-6L5 6v12ZM17 6v12h2V6h-2Z"); // ▶| like YouTube's skip-ad button
-      svg.append(path);
-      b = el("button", { className: "ytsb-skip ytsb-act", type: "button" }, el("span"), svg);
+      const icon = (d) => {
+        const svg = document.createElementNS(NS, "svg");
+        svg.setAttribute("viewBox", "0 0 24 24");
+        const path = document.createElementNS(NS, "path");
+        path.setAttribute("d", d);
+        svg.append(path);
+        return svg;
+      };
+      const skip = el("button", { className: "ytsb-skip ytsb-act", type: "button" }, el("span"), icon("M5 18l10-6L5 6v12ZM17 6v12h2V6h-2Z")); // ▶| like YouTube's skip-ad button
+      const close = el(
+        "button",
+        { className: "ytsb-dismiss ytsb-act", type: "button", "aria-label": "Dismiss" },
+        icon("M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12Z")
+      );
+      wrap = el("div", { className: "ytsb-skipwrap" }, close, skip);
       // Keep presses away from the player: a press there pauses, a hold plays at 2x.
       for (const type of ["mousedown", "mouseup", "pointerdown", "pointerup", "touchstart", "dblclick"]) {
-        b.addEventListener(type, (e) => e.stopPropagation());
+        wrap.addEventListener(type, (e) => e.stopPropagation());
       }
-      b._ytsbActivate = () => {
+      skip._ytsbActivate = () => {
         const video = mainVideo();
         const s = buttonSeg;
-        b.blur(); // so Space and the other player keys go back to the player
+        skip.blur(); // so Space and the other player keys go back to the player
         if (!video || !s) return;
-        video.currentTime = s.end;
+        // Past every skipped segment overlapping this one (manual or auto), so one press, one notice.
+        const end = chainEnd(s, isSkippable);
+        video.currentTime = end;
         notify(s, "Skipped");
-        updateSkipButton(s.end);
+        updateSkipButton(end);
       };
-      p.append(b);
+      close._ytsbActivate = () => {
+        close.blur();
+        hideTooltip();
+        if (!buttonSeg) return;
+        dismissed.add(buttonSeg);
+        updateSkipButton(mainVideo()?.currentTime ?? 0); // the next overlapping segment's button, if any, takes over
+      };
+      close.addEventListener("mouseenter", () => showTooltip(close, "Dismiss"));
+      close.addEventListener("mouseleave", hideTooltip);
+      p.append(wrap);
     }
-    if (seg) b.firstChild.textContent = `Skip ${CATEGORIES[seg.cat].name.toLowerCase()}`;
-    b.classList.toggle("ytsb-show", !!seg);
+    if (seg) wrap.querySelector(".ytsb-skip > span").textContent = `Skip ${CATEGORIES[seg.cat].name.toLowerCase()}`;
+    else hideTooltip();
+    wrap.classList.toggle("ytsb-show", !!seg);
+  }
+
+  // A tooltip like YouTube's own (as on the player buttons), built from its
+  // classes; aria-hidden toggles it with YouTube's fade.
+  let tooltip = null;
+
+  function showTooltip(target, text) {
+    const p = player();
+    if (!p) return;
+    if (!tooltip) {
+      tooltip = el(
+        "div",
+        { className: "ytp-tooltip ytp-bottom", "aria-hidden": "true" },
+        el(
+          "div",
+          { className: "ytp-tooltip-text-wrapper" },
+          el("div", { className: "ytp-tooltip-bottom-text" }, el("span", { className: "ytp-tooltip-text" }))
+        ),
+        el("div", { className: "ytp-tooltip-bg" })
+      );
+      tooltip.style.maxWidth = "300px";
+    }
+    if (tooltip.parentElement !== p) p.append(tooltip);
+    tooltip.querySelector(".ytp-tooltip-text").textContent = text;
+    tooltip.setAttribute("aria-hidden", "true");
+    const b = target.getBoundingClientRect();
+    const r = p.getBoundingClientRect();
+    const w = tooltip.offsetWidth;
+    tooltip.style.left = Math.min(Math.max(b.left - r.left + b.width / 2 - w / 2, 12), r.width - w - 12) + "px";
+    tooltip.style.top = b.top - r.top - tooltip.offsetHeight - 12 + "px";
+    tooltip.removeAttribute("aria-hidden");
+  }
+
+  function hideTooltip() {
+    tooltip?.setAttribute("aria-hidden", "true");
   }
 
   // rAF while playing for a prompt skip; timeupdate covers background tabs, where rAF pauses.
@@ -491,6 +592,9 @@
     }
     // Set, never cleared and re-added: each countdown tick leaves the hover state alone, so it can't flash.
     toast.classList.toggle("ytsb-countdown", isCountdown);
+    // Any other notice replaces a running countdown; otherwise the next tick, seeing the countdown
+    // gone, would hide this notice (e.g. the skip button jumping past a counted-down segment).
+    if (!isCountdown) countdownText = "";
     if (!isCountdown) toast.firstChild.classList.remove("ytsb-hover"); // no pointerleave comes if it stops being clickable under a still mouse
     if (toast.dataset.pos !== position) {
       // Moving corners: hide instantly at the old spot, then fade in at the new one.
