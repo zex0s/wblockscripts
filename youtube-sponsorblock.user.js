@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube SponsorBlock
 // @namespace    https://github.com/zex0s
-// @version      1.5.1
+// @version      1.5.2
 // @description  Skips sponsors and other segments using SponsorBlock data, automatically or with a skip button, colours them on the progress bar and shows a notice when it skips. Settings are in the player settings menu.
 // @match        https://www.youtube.com/*
 // @grant        none
@@ -121,18 +121,21 @@
     .ytsb-skip:hover, .ytsb-skip:focus-visible { background: rgba(255, 255, 255, .9); color: #0f0f0f; outline: none; }
     .ytsb-skip svg { width: 24px; height: 24px; fill: currentColor; }
     .ytp-autohide .ytsb-skip { bottom: 24px; }
-    /* Both texts share one grid cell (so the width never changes); on hover the countdown rolls up and out, Cancel rolls in. */
-    .ytsb-labels { display: grid; overflow: hidden; }
-    .ytsb-labels > * { grid-area: 1 / 1; transition: transform .25s ease, opacity .25s ease, color .25s; }
-    .ytsb-cancel { transform: translateY(100%); opacity: 0; }
+    /* Both texts are our own spans in one grid cell (so the width never changes and YouTube's label styles
+       can't touch their animation); on hover the countdown rolls up and out, Cancel rolls in. */
+    .ytsb-toast .ytsb-labels { display: grid; overflow: hidden; }
+    .ytsb-toast .ytsb-labels > span { grid-area: 1 / 1; white-space: nowrap; transition: transform .25s ease, opacity .25s ease, color .25s; }
+    .ytsb-toast .ytsb-cancel { transform: translateY(100%); opacity: 0; }
     .ytsb-toast .ytp-speedmaster-user-edu { transition: background-color .25s; }
     .ytsb-toast .ytp-speedmaster-icon { transition: color .25s; }
-    /* During a countdown the bubble is a button: hover fades it light like the skip button and offers to cancel. */
+    /* During a countdown the bubble is a button: hover fades it light like the skip button and offers to cancel.
+       Hover is the ytsb-hover class, set from pointer enter/leave: Safari drops CSS :hover for a moment each
+       time the countdown text under a still mouse changes, which flashed the bubble every second. */
     .ytsb-toast.ytsb-show.ytsb-countdown .ytp-speedmaster-user-edu { pointer-events: auto; cursor: pointer; }
-    .ytsb-toast.ytsb-countdown .ytp-speedmaster-user-edu:hover { background: rgba(255, 255, 255, .9); }
-    .ytsb-toast.ytsb-countdown .ytp-speedmaster-user-edu:hover * { color: #0f0f0f; }
-    .ytsb-toast.ytsb-countdown .ytp-speedmaster-user-edu:hover .ytsb-labels > :first-child { transform: translateY(-100%); opacity: 0; }
-    .ytsb-toast.ytsb-countdown .ytp-speedmaster-user-edu:hover .ytsb-cancel { transform: none; opacity: 1; }
+    .ytsb-toast.ytsb-countdown .ytp-speedmaster-user-edu.ytsb-hover { background: rgba(255, 255, 255, .9); }
+    .ytsb-toast.ytsb-countdown .ytp-speedmaster-user-edu.ytsb-hover * { color: #0f0f0f; }
+    .ytsb-toast.ytsb-countdown .ytsb-hover .ytsb-labels > .ytsb-text { transform: translateY(-100%); opacity: 0; }
+    .ytsb-toast.ytsb-countdown .ytsb-hover .ytsb-labels > .ytsb-cancel { transform: none; opacity: 1; }
     .ytsb-fill { position: absolute; inset: 0; z-index: -1; background: rgba(255, 255, 255, .08);
       transform-origin: left; transform: scaleX(0); }
     .ytsb-toast[data-pos^=top] { top: 0; }
@@ -468,9 +471,9 @@
           // Both texts share one grid cell, so swapping them on hover keeps the bubble's width.
           el(
             "div",
-            { className: "ytsb-labels" },
-            el("div", { className: "ytp-speedmaster-label" }),
-            el("div", { className: "ytp-speedmaster-label ytsb-cancel" }, "Cancel auto skip")
+            { className: "ytp-speedmaster-label ytsb-labels" },
+            el("span", { className: "ytsb-text" }, ""),
+            el("span", { className: "ytsb-cancel" }, "Cancel auto skip")
           ),
           el("div", { className: "ytp-speedmaster-icon" }, skipIcon())
         )
@@ -478,6 +481,8 @@
       const pill = toast.firstChild;
       pill.classList.add("ytsb-act");
       pill._ytsbActivate = cancelCountdown;
+      pill.addEventListener("pointerenter", () => pill.classList.add("ytsb-hover"));
+      pill.addEventListener("pointerleave", () => pill.classList.remove("ytsb-hover"));
       // Keep presses away from the player: a press there pauses, a hold plays at 2x.
       for (const type of ["mousedown", "mouseup", "pointerdown", "pointerup", "touchstart", "dblclick"]) {
         pill.addEventListener(type, (e) => e.stopPropagation());
@@ -486,6 +491,7 @@
     }
     // Set, never cleared and re-added: each countdown tick leaves the hover state alone, so it can't flash.
     toast.classList.toggle("ytsb-countdown", isCountdown);
+    if (!isCountdown) toast.firstChild.classList.remove("ytsb-hover"); // no pointerleave comes if it stops being clickable under a still mouse
     if (toast.dataset.pos !== position) {
       // Moving corners: hide instantly at the old spot, then fade in at the new one.
       toast.style.transition = "none";
@@ -495,7 +501,7 @@
       toast.style.transition = "";
     }
     toast.querySelector(".ytsb-dot").style.background = barColor(color);
-    toast.querySelector(".ytp-speedmaster-label").textContent = text;
+    toast.querySelector(".ytsb-text").firstChild.data = text; // edit the text in place, no node swap under the mouse
     const fill = toast.querySelector(".ytsb-fill");
     fill.getAnimations().forEach((a) => a.cancel());
     fill.animate([{ transform: `scaleX(${Math.max(0, 1 - remainingMs / totalMs)})` }, { transform: "scaleX(1)" }], {
@@ -511,7 +517,9 @@
 
   function hideToast() {
     clearTimeout(toastTimer);
-    player()?.querySelector(".ytsb-toast")?.classList.remove("ytsb-show", "ytsb-countdown");
+    const toast = player()?.querySelector(".ytsb-toast");
+    toast?.classList.remove("ytsb-show", "ytsb-countdown");
+    toast?.firstChild.classList.remove("ytsb-hover");
   }
 
   function icon() {
