@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube SponsorBlock
 // @namespace    https://github.com/zex0s
-// @version      1.6.0
+// @version      1.6.1
 // @description  Skips sponsors and other segments using SponsorBlock data, automatically or with a skip button, colours them on the progress bar and shows a notice when it skips. Settings are in the player settings menu.
 // @match        https://www.youtube.com/*
 // @grant        none
@@ -112,22 +112,26 @@
     .ytsb-toast .ytp-speedmaster-user-edu { position: relative; overflow: hidden; isolation: isolate;
       box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14); }
     /* Skip button, like YouTube's skip-ad / Netflix's skip intro: above the controls, lower when they hide. */
-    .ytsb-skipwrap { position: absolute; right: 12px; bottom: 80px; z-index: 71; display: flex; align-items: center; gap: 8px;
+    /* One pill. On hover it grows to the left, revealing a round dismiss (x) inside it, so the player stays clean. */
+    .ytsb-skipwrap { position: absolute; right: 12px; bottom: 80px; z-index: 71; display: flex; align-items: center;
+      height: 40px; border-radius: 20px; overflow: hidden;
+      background: rgba(0, 0, 0, .6); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14);
       opacity: 0; pointer-events: none; transition: opacity .2s, bottom .25s; }
     .ytsb-skipwrap.ytsb-show { opacity: 1; pointer-events: auto; }
     .ytp-autohide .ytsb-skipwrap { bottom: 24px; }
-    .ytsb-skip { display: flex; align-items: center; gap: 4px;
-      height: 40px; padding: 0 12px 0 18px; border: none; border-radius: 20px; cursor: pointer;
-      background: rgba(0, 0, 0, .6); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14); color: #fff;
-      font: 500 14px "YouTube Sans", Roboto, Arial, sans-serif; white-space: nowrap; transition: background-color .1s, color .1s; }
-    .ytsb-skip svg { width: 24px; height: 24px; fill: currentColor; }
-    /* Dismiss (x) beside it: hidden until the pointer is over the button group, so the player stays clean. */
-    .ytsb-dismiss { display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0;
-      border: none; border-radius: 50%; cursor: pointer; background: rgba(0, 0, 0, .6);
-      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14); color: #fff;
-      opacity: 0; transform: scale(.8); transition: opacity .2s, transform .2s, background-color .1s, color .1s; }
-    .ytsb-dismiss svg { width: 18px; height: 18px; fill: currentColor; }
+    .ytsb-dwrap { display: flex; align-items: center; flex: none; width: 0; height: 100%; overflow: hidden; transition: width .25s ease; }
+    .ytsb-skipwrap:hover .ytsb-dwrap, .ytsb-skipwrap:focus-within .ytsb-dwrap { width: 40px; }
+    .ytsb-dismiss { display: flex; align-items: center; justify-content: center; flex: none; width: 32px; height: 32px;
+      margin-left: 4px; padding: 0; border: none; border-radius: 50%; cursor: pointer; background: transparent; color: #fff;
+      opacity: 0; transform: scale(.6); transition: opacity .2s, transform .25s ease, background-color .1s, color .1s; }
     .ytsb-skipwrap:hover .ytsb-dismiss, .ytsb-dismiss:focus-visible { opacity: 1; transform: none; }
+    .ytsb-dismiss svg { width: 18px; height: 18px; fill: currentColor; }
+    .ytsb-skip { display: flex; align-items: center; gap: 4px; height: 100%; padding: 0 12px 0 18px; border: none;
+      border-radius: 20px; cursor: pointer; background: transparent; color: #fff;
+      font: 500 14px "YouTube Sans", Roboto, Arial, sans-serif; white-space: nowrap;
+      transition: background-color .1s, color .1s, padding-left .25s ease; }
+    .ytsb-skipwrap:hover .ytsb-skip, .ytsb-skipwrap:focus-within .ytsb-skip { padding-left: 14px; }
+    .ytsb-skip svg { width: 24px; height: 24px; fill: currentColor; }
     .ytsb-skip:hover, .ytsb-skip:focus-visible, .ytsb-dismiss:hover, .ytsb-dismiss:focus-visible {
       background: rgba(255, 255, 255, .9); color: #0f0f0f; outline: none; }
     /* Both texts are our own spans in one grid cell (so the width never changes and YouTube's label styles
@@ -453,7 +457,7 @@
         { className: "ytsb-dismiss ytsb-act", type: "button", "aria-label": "Dismiss" },
         icon("M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12Z")
       );
-      wrap = el("div", { className: "ytsb-skipwrap" }, close, skip);
+      wrap = el("div", { className: "ytsb-skipwrap" }, el("div", { className: "ytsb-dwrap" }, close), skip);
       // Keep presses away from the player: a press there pauses, a hold plays at 2x.
       for (const type of ["mousedown", "mouseup", "pointerdown", "pointerup", "touchstart", "dblclick"]) {
         wrap.addEventListener(type, (e) => e.stopPropagation());
