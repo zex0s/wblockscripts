@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube SponsorBlock
 // @namespace    https://github.com/zex0s
-// @version      1.2.4
+// @version      1.3.0
 // @description  Skips sponsors and other segments using SponsorBlock data, colours them on the progress bar and shows a notice when it skips. Settings are in the player settings menu.
 // @match        https://www.youtube.com/*
 // @grant        none
@@ -94,6 +94,11 @@
     /* The pill itself is YouTube's hold-for-2x overlay (.ytp-speedmaster-user-edu); we only place it. */
     .ytsb-toast { position: absolute; z-index: 70; pointer-events: none; opacity: 0; transition: opacity .2s; }
     .ytsb-toast.ytsb-show { opacity: 1; }
+    /* Faint edge, and a timer fill that sweeps left to right until the notice ends. */
+    .ytsb-toast .ytp-speedmaster-user-edu { position: relative; overflow: hidden; isolation: isolate;
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14); }
+    .ytsb-fill { position: absolute; inset: 0; z-index: -1; background: rgba(255, 255, 255, .08);
+      transform-origin: left; transform: scaleX(0); }
     .ytsb-toast[data-pos^=top] { top: 0; }
     .ytsb-toast[data-pos^=bottom] { bottom: 80px; }
     .ytsb-toast[data-pos$=left] { left: 20px; }
@@ -266,7 +271,7 @@
       const text = `Skipping ${CATEGORIES[next.cat].name.toLowerCase()} in ${n}`;
       if (text !== countdownText) {
         countdownText = text;
-        showToast(settings[next.cat].color, text);
+        showToast(settings[next.cat].color, text, ((next.start - t) / video.playbackRate) * 1000, COUNTDOWN_SECONDS * 1000);
       }
     } else if (countdownText) {
       countdownText = ""; // seeked away or turned off: drop the countdown
@@ -331,7 +336,8 @@
     return svg;
   }
 
-  function showToast(color, text) {
+  // The timer fill covers what has passed of totalMs and sweeps to the end over remainingMs.
+  function showToast(color, text, remainingMs = 3000, totalMs = remainingMs) {
     const p = player();
     if (!p) return;
     let toast = p.querySelector(".ytsb-toast");
@@ -346,6 +352,7 @@
         el(
           "div",
           { className: "ytp-speedmaster-user-edu ytp-speedmaster-has-icon" },
+          el("div", { className: "ytsb-fill" }),
           el("span", { className: "ytsb-dot" }),
           el("div", { className: "ytp-speedmaster-label" }),
           el("div", { className: "ytp-speedmaster-icon" }, skipIcon())
@@ -363,6 +370,12 @@
     }
     toast.querySelector(".ytsb-dot").style.background = barColor(color);
     toast.querySelector(".ytp-speedmaster-label").textContent = text;
+    const fill = toast.querySelector(".ytsb-fill");
+    fill.getAnimations().forEach((a) => a.cancel());
+    fill.animate([{ transform: `scaleX(${Math.max(0, 1 - remainingMs / totalMs)})` }, { transform: "scaleX(1)" }], {
+      duration: Math.max(0, remainingMs),
+      fill: "forwards",
+    });
     toast.classList.add("ytsb-show");
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => toast.classList.remove("ytsb-show"), 3000);

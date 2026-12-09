@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         YouTube: disable 0-9 seek keys
-// @version      1.2.1
+// @version      1.3.0
 // @description  Stops the number keys (0-9, incl. numpad) from jumping the video to 0%-90%. Typing in search, comments etc. still works. Turn seeking back on in the player settings menu.
 // @match        *://*.youtube.com/*
 // @run-at       document-start
@@ -44,6 +44,12 @@ function showBlockedNotice() {
       'position:absolute;top:0;left:0;right:0;text-align:center;z-index:70;pointer-events:none;opacity:0;transition:opacity .2s';
     const pill = document.createElement('div');
     pill.className = 'ytp-speedmaster-user-edu ytp-speedmaster-has-icon';
+    // Faint edge, and a timer fill that sweeps left to right until the notice ends.
+    pill.style.cssText = 'position:relative;overflow:hidden;isolation:isolate;box-shadow:inset 0 0 0 1px rgba(255,255,255,.14)';
+    const fill = document.createElement('div');
+    fill.className = 'ytnk-fill';
+    fill.style.cssText = 'position:absolute;inset:0;z-index:-1;background:rgba(255,255,255,.08);transform-origin:left;transform:scaleX(0)';
+    pill.append(fill);
     const label = document.createElement('div');
     label.className = 'ytp-speedmaster-label';
     label.textContent = 'Number key seeking is off';
@@ -54,6 +60,7 @@ function showBlockedNotice() {
     notice.append(pill);
     player.append(notice);
   }
+  notice.querySelector('.ytnk-fill').animate([{ transform: 'scaleX(0)' }, { transform: 'scaleX(1)' }], { duration: NOTICE_MS, fill: 'forwards' });
   notice.style.opacity = '1';
   setTimeout(() => (notice.style.opacity = '0'), NOTICE_MS);
 }
