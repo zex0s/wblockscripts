@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube SponsorBlock
 // @namespace    https://github.com/zex0s
-// @version      1.6.1
+// @version      1.6.2
 // @description  Skips sponsors and other segments using SponsorBlock data, automatically or with a skip button, colours them on the progress bar and shows a notice when it skips. Settings are in the player settings menu.
 // @match        https://www.youtube.com/*
 // @grant        none
@@ -112,12 +112,14 @@
     .ytsb-toast .ytp-speedmaster-user-edu { position: relative; overflow: hidden; isolation: isolate;
       box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14); }
     /* Skip button, like YouTube's skip-ad / Netflix's skip intro: above the controls, lower when they hide. */
-    /* One pill. On hover it grows to the left, revealing a round dismiss (x) inside it, so the player stays clean. */
-    .ytsb-skipwrap { position: absolute; right: 12px; bottom: 80px; z-index: 71; display: flex; align-items: center;
-      height: 40px; border-radius: 20px; overflow: hidden;
-      background: rgba(0, 0, 0, .6); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14);
-      opacity: 0; pointer-events: none; transition: opacity .2s, bottom .25s; }
+    /* One pill. On hover it grows to the left, revealing a round dismiss (x) inside it, so the player stays clean.
+       The wrapper's transparent left padding is where the x will be: pointing there grows the pill too, so the x
+       can be reached directly, without passing over the skip text first. */
+    .ytsb-skipwrap { position: absolute; right: 12px; bottom: 80px; z-index: 71; display: flex; justify-content: flex-end;
+      padding-left: 44px; opacity: 0; pointer-events: none; transition: opacity .2s, bottom .25s; }
     .ytsb-skipwrap.ytsb-show { opacity: 1; pointer-events: auto; }
+    .ytsb-pill { display: flex; align-items: center; height: 40px; border-radius: 20px; overflow: hidden;
+      background: rgba(0, 0, 0, .6); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14); }
     .ytp-autohide .ytsb-skipwrap { bottom: 24px; }
     .ytsb-dwrap { display: flex; align-items: center; flex: none; width: 0; height: 100%; overflow: hidden; transition: width .25s ease; }
     .ytsb-skipwrap:hover .ytsb-dwrap, .ytsb-skipwrap:focus-within .ytsb-dwrap { width: 40px; }
@@ -457,7 +459,7 @@
         { className: "ytsb-dismiss ytsb-act", type: "button", "aria-label": "Dismiss" },
         icon("M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12Z")
       );
-      wrap = el("div", { className: "ytsb-skipwrap" }, el("div", { className: "ytsb-dwrap" }, close), skip);
+      wrap = el("div", { className: "ytsb-skipwrap" }, el("div", { className: "ytsb-pill" }, el("div", { className: "ytsb-dwrap" }, close), skip));
       // Keep presses away from the player: a press there pauses, a hold plays at 2x.
       for (const type of ["mousedown", "mouseup", "pointerdown", "pointerup", "touchstart", "dblclick"]) {
         wrap.addEventListener(type, (e) => e.stopPropagation());
