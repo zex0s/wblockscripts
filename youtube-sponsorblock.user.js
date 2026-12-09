@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube SponsorBlock
 // @namespace    https://github.com/zex0s
-// @version      1.4.1
+// @version      1.4.2
 // @description  Skips sponsors and other segments using SponsorBlock data, automatically or with a skip button, colours them on the progress bar and shows a notice when it skips. Settings are in the player settings menu.
 // @match        https://www.youtube.com/*
 // @grant        none
@@ -130,7 +130,9 @@
     .ytsb-toast[data-pos$=middle] { left: 50%; transform: translateX(-50%); }
     .ytsb-toast .ytsb-dot { margin-right: 8px; }
     .ytsb-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; }
-    .ytp-menuitem-icon > .ytsb-dot { width: 12px; height: 12px; margin: 6px; }
+    /* Category marker in the menu: a short bar when it shows in the seek bar, a small dot when not. Both fill a 24px icon box. */
+    .ytsb-mark { display: block; width: 6px; height: 6px; border-radius: 50%; margin: 9px; }
+    .ytsb-mark.ytsb-on-bar { width: 16px; height: 4px; border-radius: 2px; margin: 10px 4px; }
     .ytsb-panel .ytp-menuitem-label { white-space: nowrap; } /* so the panel's natural width fits each label */
     /* Text-only rows start where the icons do in rows that have one (16px in). */
     .ytsb-panel .ytp-menuitem:not([role=menuitemradio]) > .ytp-menuitem-label:first-child { padding-left: 8px; }
@@ -205,10 +207,12 @@
     if (!video || !progress || inAd() || !(video.duration > 0) || barMode === "off") return;
     const barRect = progress.getBoundingClientRect();
     if (!barRect.width) return;
-    // Where segments overlap, the bar shows on top the one that will actually be
-    // skipped and named in the notice or skip button: skipped ones over the rest,
-    // and among those the earliest-starting, which is the one acted on.
-    const shown = segments.filter((s) => settings[s.cat]?.bar).sort((a, b) => skips(a.cat) - skips(b.cat) || b.start - a.start);
+    // Where segments overlap, the bar shows on top the one that acts there:
+    // auto skip (it fires by itself, with its countdown) over manual skip (a
+    // button) over the rest, and within a rank the earliest-starting, which is
+    // the one acted on first.
+    const rank = (s) => (settings[s.cat].skip ? 2 : settings[s.cat].manual ? 1 : 0);
+    const shown = segments.filter((s) => settings[s.cat]?.bar).sort((a, b) => rank(a) - rank(b) || b.start - a.start);
     for (const list of progress.querySelectorAll(".ytp-progress-list")) {
       const r = list.getBoundingClientRect();
       const ch = { start: ((r.left - barRect.left) / barRect.width) * 100, width: (r.width / barRect.width) * 100 };
@@ -645,9 +649,9 @@
     return svg;
   }
 
-  function dot(color) {
-    const d = el("span", { className: "ytsb-dot" });
-    d.style.background = barColor(color);
+  function marker(c) {
+    const d = el("span", { className: c.bar ? "ytsb-mark ytsb-on-bar" : "ytsb-mark" });
+    d.style.background = barColor(c.color);
     return d;
   }
 
@@ -750,7 +754,7 @@
       );
       for (const [k, d] of Object.entries(CATEGORIES)) {
         list.append(
-          menuRow({ label: d.name, icon: dot(settings[k].color), content: summary(settings[k]), popup: true, onclick: () => showPanel(menu, k) })
+          menuRow({ label: d.name, icon: marker(settings[k]), content: summary(settings[k]), popup: true, onclick: () => showPanel(menu, k) })
         );
       }
     } else if (view === "position" || view === "seekbar" || skipCat) {
