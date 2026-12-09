@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube SponsorBlock
 // @namespace    https://github.com/zex0s
-// @version      1.4.2
+// @version      1.5.0
 // @description  Skips sponsors and other segments using SponsorBlock data, automatically or with a skip button, colours them on the progress bar and shows a notice when it skips. Settings are in the player settings menu.
 // @match        https://www.youtube.com/*
 // @grant        none
@@ -121,6 +121,16 @@
     .ytsb-skip:hover, .ytsb-skip:focus-visible { background: rgba(255, 255, 255, .9); color: #0f0f0f; outline: none; }
     .ytsb-skip svg { width: 24px; height: 24px; fill: currentColor; }
     .ytp-autohide .ytsb-skip { bottom: 24px; }
+    .ytsb-labels { display: grid; }
+    .ytsb-labels > * { grid-area: 1 / 1; }
+    .ytsb-cancel { visibility: hidden; }
+    /* During a countdown the bubble is a button: hover inverts it like the skip button and offers to cancel. */
+    .ytsb-toast.ytsb-show.ytsb-countdown .ytp-speedmaster-user-edu { pointer-events: auto; cursor: pointer;
+      transition: background-color .1s, color .1s; }
+    .ytsb-toast.ytsb-countdown .ytp-speedmaster-user-edu:hover { background: rgba(255, 255, 255, .9); }
+    .ytsb-toast.ytsb-countdown .ytp-speedmaster-user-edu:hover * { color: #0f0f0f; }
+    .ytsb-toast.ytsb-countdown .ytp-speedmaster-user-edu:hover .ytsb-labels > :first-child { visibility: hidden; }
+    .ytsb-toast.ytsb-countdown .ytp-speedmaster-user-edu:hover .ytsb-cancel { visibility: visible; }
     .ytsb-fill { position: absolute; inset: 0; z-index: -1; background: rgba(255, 255, 255, .08);
       transform-origin: left; transform: scaleX(0); }
     .ytsb-toast[data-pos^=top] { top: 0; }
@@ -159,6 +169,7 @@
 
   async function loadSegments(id) {
     segments = [];
+    cancelled.clear();
     drawBar();
     try {
       const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(id));
@@ -290,6 +301,26 @@
   // still happens when the segment starts.
   const COUNTDOWN_SECONDS = 5;
   let countdownText = ""; // what the bubble shows now; "" when no countdown
+  let countdownSeg = null; // the segment being counted down to
+
+  // Clicking the countdown bubble cancels that one auto skip, for this pass
+  // only: once playback leaves it (past its end, or back before its countdown)
+  // it is armed again, so coming back to it counts down as normal.
+  const cancelled = new Set();
+
+  function rearm(video, t) {
+    const ahead = COUNTDOWN_SECONDS * video.playbackRate;
+    for (const s of cancelled) if (t >= s.end || t < s.start - ahead) cancelled.delete(s);
+  }
+
+  function cancelCountdown() {
+    const s = countdownSeg;
+    if (!s) return;
+    cancelled.add(s);
+    countdownText = "";
+    countdownSeg = null;
+    showToast(settings[s.cat].color, "Auto skip cancelled");
+  }
 
   function updateCountdown(video, t) {
     let next = null;
@@ -297,16 +328,18 @@
       const ahead = COUNTDOWN_SECONDS * video.playbackRate; // media seconds in 5 real seconds
       for (const s of segments) {
         const c = settings[s.cat];
-        if (s.action !== "skip" || !c?.skip) continue; // auto skip only: a skip button skips nothing by itself
+        if (s.action !== "skip" || !c?.skip || cancelled.has(s)) continue; // auto skip only: a skip button skips nothing by itself
         if (s.start > t && s.start - t <= ahead && (!next || s.start < next.start)) next = s;
       }
     }
+    countdownSeg = next;
     if (next) {
       const n = Math.ceil((next.start - t) / video.playbackRate);
       const text = `Skipping ${CATEGORIES[next.cat].name.toLowerCase()} in ${n}`;
       if (text !== countdownText) {
         countdownText = text;
         showToast(settings[next.cat].color, text, ((next.start - t) / video.playbackRate) * 1000, COUNTDOWN_SECONDS * 1000);
+        player()?.querySelector(".ytsb-toast")?.classList.add("ytsb-countdown"); // clickable: hover offers Cancel auto skip
       }
     } else if (countdownText) {
       countdownText = ""; // seeked away or turned off: drop the countdown
@@ -318,9 +351,10 @@
     const video = mainVideo();
     if (!video || inAd()) return;
     const t = video.currentTime;
+    rearm(video, t);
     let muting = null;
     for (const s of segments) {
-      if (!settings[s.cat]?.skip || t < s.start || t >= s.end - 0.05) continue;
+      if (!settings[s.cat]?.skip || cancelled.has(s) || t < s.start || t >= s.end - 0.05) continue;
       if (s.action === "mute") {
         muting = s;
         continue;
@@ -429,12 +463,26 @@
           { className: "ytp-speedmaster-user-edu ytp-speedmaster-has-icon" },
           el("div", { className: "ytsb-fill" }),
           el("span", { className: "ytsb-dot" }),
-          el("div", { className: "ytp-speedmaster-label" }),
+          // Both texts share one grid cell, so swapping them on hover keeps the bubble's width.
+          el(
+            "div",
+            { className: "ytsb-labels" },
+            el("div", { className: "ytp-speedmaster-label" }),
+            el("div", { className: "ytp-speedmaster-label ytsb-cancel" }, "Cancel auto skip")
+          ),
           el("div", { className: "ytp-speedmaster-icon" }, skipIcon())
         )
       );
+      const pill = toast.firstChild;
+      pill.classList.add("ytsb-act");
+      pill._ytsbActivate = cancelCountdown;
+      // Keep presses away from the player: a press there pauses, a hold plays at 2x.
+      for (const type of ["mousedown", "mouseup", "pointerdown", "pointerup", "touchstart", "dblclick"]) {
+        pill.addEventListener(type, (e) => e.stopPropagation());
+      }
       p.append(toast);
     }
+    toast.classList.remove("ytsb-countdown");
     if (toast.dataset.pos !== position) {
       // Moving corners: hide instantly at the old spot, then fade in at the new one.
       toast.style.transition = "none";
@@ -460,7 +508,7 @@
 
   function hideToast() {
     clearTimeout(toastTimer);
-    player()?.querySelector(".ytsb-toast")?.classList.remove("ytsb-show");
+    player()?.querySelector(".ytsb-toast")?.classList.remove("ytsb-show", "ytsb-countdown");
   }
 
   function icon() {
