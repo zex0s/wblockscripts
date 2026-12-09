@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube SponsorBlock
 // @namespace    https://github.com/zex0s
-// @version      1.5.0
+// @version      1.5.1
 // @description  Skips sponsors and other segments using SponsorBlock data, automatically or with a skip button, colours them on the progress bar and shows a notice when it skips. Settings are in the player settings menu.
 // @match        https://www.youtube.com/*
 // @grant        none
@@ -121,16 +121,18 @@
     .ytsb-skip:hover, .ytsb-skip:focus-visible { background: rgba(255, 255, 255, .9); color: #0f0f0f; outline: none; }
     .ytsb-skip svg { width: 24px; height: 24px; fill: currentColor; }
     .ytp-autohide .ytsb-skip { bottom: 24px; }
-    .ytsb-labels { display: grid; }
-    .ytsb-labels > * { grid-area: 1 / 1; }
-    .ytsb-cancel { visibility: hidden; }
-    /* During a countdown the bubble is a button: hover inverts it like the skip button and offers to cancel. */
-    .ytsb-toast.ytsb-show.ytsb-countdown .ytp-speedmaster-user-edu { pointer-events: auto; cursor: pointer;
-      transition: background-color .1s, color .1s; }
+    /* Both texts share one grid cell (so the width never changes); on hover the countdown rolls up and out, Cancel rolls in. */
+    .ytsb-labels { display: grid; overflow: hidden; }
+    .ytsb-labels > * { grid-area: 1 / 1; transition: transform .25s ease, opacity .25s ease, color .25s; }
+    .ytsb-cancel { transform: translateY(100%); opacity: 0; }
+    .ytsb-toast .ytp-speedmaster-user-edu { transition: background-color .25s; }
+    .ytsb-toast .ytp-speedmaster-icon { transition: color .25s; }
+    /* During a countdown the bubble is a button: hover fades it light like the skip button and offers to cancel. */
+    .ytsb-toast.ytsb-show.ytsb-countdown .ytp-speedmaster-user-edu { pointer-events: auto; cursor: pointer; }
     .ytsb-toast.ytsb-countdown .ytp-speedmaster-user-edu:hover { background: rgba(255, 255, 255, .9); }
     .ytsb-toast.ytsb-countdown .ytp-speedmaster-user-edu:hover * { color: #0f0f0f; }
-    .ytsb-toast.ytsb-countdown .ytp-speedmaster-user-edu:hover .ytsb-labels > :first-child { visibility: hidden; }
-    .ytsb-toast.ytsb-countdown .ytp-speedmaster-user-edu:hover .ytsb-cancel { visibility: visible; }
+    .ytsb-toast.ytsb-countdown .ytp-speedmaster-user-edu:hover .ytsb-labels > :first-child { transform: translateY(-100%); opacity: 0; }
+    .ytsb-toast.ytsb-countdown .ytp-speedmaster-user-edu:hover .ytsb-cancel { transform: none; opacity: 1; }
     .ytsb-fill { position: absolute; inset: 0; z-index: -1; background: rgba(255, 255, 255, .08);
       transform-origin: left; transform: scaleX(0); }
     .ytsb-toast[data-pos^=top] { top: 0; }
@@ -338,8 +340,7 @@
       const text = `Skipping ${CATEGORIES[next.cat].name.toLowerCase()} in ${n}`;
       if (text !== countdownText) {
         countdownText = text;
-        showToast(settings[next.cat].color, text, ((next.start - t) / video.playbackRate) * 1000, COUNTDOWN_SECONDS * 1000);
-        player()?.querySelector(".ytsb-toast")?.classList.add("ytsb-countdown"); // clickable: hover offers Cancel auto skip
+        showToast(settings[next.cat].color, text, ((next.start - t) / video.playbackRate) * 1000, COUNTDOWN_SECONDS * 1000, true);
       }
     } else if (countdownText) {
       countdownText = ""; // seeked away or turned off: drop the countdown
@@ -446,7 +447,8 @@
   }
 
   // The timer fill covers what has passed of totalMs and sweeps to the end over remainingMs.
-  function showToast(color, text, remainingMs = 3000, totalMs = remainingMs) {
+  // isCountdown makes the bubble clickable (hover offers Cancel auto skip).
+  function showToast(color, text, remainingMs = 3000, totalMs = remainingMs, isCountdown = false) {
     const p = player();
     if (!p) return;
     let toast = p.querySelector(".ytsb-toast");
@@ -482,7 +484,8 @@
       }
       p.append(toast);
     }
-    toast.classList.remove("ytsb-countdown");
+    // Set, never cleared and re-added: each countdown tick leaves the hover state alone, so it can't flash.
+    toast.classList.toggle("ytsb-countdown", isCountdown);
     if (toast.dataset.pos !== position) {
       // Moving corners: hide instantly at the old spot, then fade in at the new one.
       toast.style.transition = "none";
