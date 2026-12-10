@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube SponsorBlock
 // @namespace    https://github.com/zex0s
-// @version      1.8.0
+// @version      1.8.1
 // @description  Skips sponsors and other segments using SponsorBlock data, automatically or with a skip button, colours them on the progress bar and shows a notice when it skips. Settings are in the player settings menu.
 // @match        https://www.youtube.com/*
 // @grant        none
@@ -92,8 +92,9 @@
       const mine = saved[k] || {};
       s[k] = { color: d.color, bar: d.bar, skip: d.skip, manual: false,...(old ? { color: mine.color ?? d.color } : mine) };
       s[k].graph ??= s[k].bar; // "most replayed" graph colouring: as the bar until chosen separately
-      // Countdown to end: the last 5 seconds for categories that are skipped or shown, until chosen.
-      s[k].endCountdown ??= s[k].skip || s[k].manual || s[k].bar || s[k].graph ? "last5" : "off";
+      // Countdown to end, until chosen: the whole section for sponsors, the last 5 seconds for
+      // other categories that are skipped or shown, off for the rest.
+      s[k].endCountdown ??= k === "sponsor" ? "whole" : s[k].skip || s[k].manual || s[k].bar || s[k].graph ? "last5" : "off";
     }
     return s;
   }
@@ -683,7 +684,7 @@
   // Skip from here to `to`: counted in the stats, and the "Skipped …" notice offers to undo it
   // (hover rolls in "Undo skip"). Undoing jumps back, takes it off the stats, and keeps any
   // auto skip in that stretch from firing again until playback leaves it.
-  function skipTo(s, to, kind) {
+  function skipTo(s, to, kind, redo = false) {
     const video = mainVideo();
     if (!video) return;
     const from = video.currentTime;
@@ -694,6 +695,9 @@
     // before (a click into the middle of a skipped section skips before any tick sees it leave).
     sectionSeg = lengthShownFor = null;
     const color = settings[s.cat].color;
+    // A redo is final: a plain notice, so skip, undo, redo is as far as it goes (no repeating
+    // undo/redo to run up the time saved).
+    if (redo) return showToast(color, "Skip redone");
     showToast(color, `Skipped ${CATEGORIES[s.cat].name.toLowerCase()}`, {
       action: {
         label: "Undo skip",
@@ -703,8 +707,7 @@
           for (const o of segments) if (isAuto(o) && o.start < to && o.end > from) cancelled.add(o);
           v.currentTime = from;
           addStat(kind, saved, -1);
-          // Redo skips again from here, whose notice offers Undo again: back and forth as often as wanted.
-          showToast(color, "Skip undone", { action: { label: "Redo skip", run: () => skipTo(s, to, kind) } });
+          showToast(color, "Skip undone", { action: { label: "Redo skip", run: () => skipTo(s, to, kind, true) } });
         },
       },
     });
