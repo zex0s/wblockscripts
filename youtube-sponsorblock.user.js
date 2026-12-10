@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube SponsorBlock
 // @namespace    https://github.com/zex0s
-// @version      1.8.9
+// @version      1.9.0
 // @description  Skips sponsors and other segments using SponsorBlock data, automatically or with a skip button, colours them on the progress bar and shows a notice when it skips. Settings are in the player settings menu.
 // @match        https://www.youtube.com/*
 // @grant        none
@@ -18,7 +18,7 @@
   "use strict";
 
   const API = "https://sponsor.ajay.app/api/skipSegments/";
-  const VERSION = "1.8.9"; // keep in step with @version above (shown at the bottom of the menu)
+  const VERSION = "1.9.0"; // keep in step with @version above (shown at the bottom of the menu)
   const CATEGORIES = {
     // Defaults for a new user. skip: auto skip; manual: skip button; bar/graph: where the
     // colour shows; endCountdown: off, last5 or whole. Notices are on for all of them unless
@@ -217,6 +217,7 @@
     /* Dismissed (hover rolls in "Dismiss", a click hides it): gone for this video, back when the
        menu switch is turned off and on again. */
     .ytsb-videolabel.ytsb-dismissed { opacity: 0 !important; }
+    .ytsb-videolabel .ytsb-cancel { justify-self: center; } /* "Dismiss" centred in the tag's width */
     .ytsb-videolabel .ytp-speedmaster-user-edu { position: relative; align-items: center; pointer-events: auto; cursor: pointer;
       box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14); }
     /* Clickable only while it shows. */
@@ -1087,6 +1088,31 @@
     if (p.style.getPropertyValue("--ytsb-wm") !== room) p.style.setProperty("--ytsb-wm", room);
   }
 
+  // With a dismissed button back for a moment with the controls: if no notice is up for the
+  // section (no countdown to end showing all the way), a countdown to its end comes with it,
+  // without the timer bar (it lasts as long as the controls do). Clicking it skips.
+  let peek = "off"; // "off" | "armed" (controls hid after a dismiss) | "on" (and came back)
+  let peekText = "";
+  function peekNotice(p, seg, t, rate) {
+    const showing = !!p.querySelector(".ytsb-toast.ytsb-show");
+    if (!seg) {
+      if (toastKind === "peek") hideToast();
+      return;
+    }
+    if (position === "off" || countdownText || Date.now() < noticeBusyUntil) return;
+    if (showing && toastKind === "section") return; // its own countdown or length is up already
+    const name = CATEGORIES[seg.cat].name;
+    const text = `${name} ends in ${clock(Math.ceil((seg.end - t) / rate))}`;
+    if (toastKind === "peek" && showing && peekText === text) return;
+    peekText = text;
+    showToast(settings[seg.cat].color, text, {
+      visibleMs: 2 ** 31 - 1, // until the controls hide
+      bar: false,
+      action: { label: `Skip ${name}`, run: () => skipTo(seg, chainEnd(seg, isSkippable), "manual") },
+      kind: "peek",
+    });
+  }
+
   function updateSkipButton(t) {
     const p = player();
     if (!p) return;
@@ -1095,7 +1121,13 @@
     // section notice names), so a sponsor made manual by landing in it beats self-promotion.
     const here = buttonsAt(t);
     if (dismissed.size && (here.length !== dismissed.size || here.some((s) => !dismissed.has(s)))) dismissed.clear();
-    let seg = here.filter((s) => !dismissed.has(s)).sort(onTop)[0] || null;
+    // A dismissed button comes back while the controls do, once they've hidden and returned
+    // (not straight after the dismiss, while they're still up), and goes again with them.
+    const controls = !p.classList.contains("ytp-autohide");
+    if (!dismissed.size) peek = "off";
+    else if (!controls) peek = "armed";
+    else if (peek === "armed") peek = "on";
+    let seg = here.filter((s) => peek === "on" || !dismissed.has(s)).sort(onTop)[0] || null;
     // In a section's last 5 seconds its countdown to end takes the button's place (clicking it
     // still skips), but only while that countdown is actually on screen: with the countdown off,
     // notices off, or another notice up first, the button stays, so there's always one to click.
@@ -1104,6 +1136,7 @@
       toastKind === "section" && sectionSeg === seg && sectionText.includes(" ends in ") &&
       !!p.querySelector(".ytsb-toast.ytsb-show");
     if (seg && endsInShown && (seg.end - t) / rate <= COUNTDOWN_SECONDS) seg = null;
+    peekNotice(p, peek === "on" && dismissed.has(seg) ? seg : null, t, rate);
     p.classList.toggle("ytsb-has-skip", !!seg); // lets a bottom-right notice move up out of its way
     let wrap = p.querySelector(".ytsb-skipwrap");
     if (seg && seg === buttonSeg && wrap?._skipHover) skipTip(wrap, t);
@@ -1146,6 +1179,7 @@
         if (!buttonSeg) return;
         const t = mainVideo()?.currentTime ?? 0;
         for (const s of buttonsAt(t)) dismissed.add(s);
+        peek = "off"; // comes back only after the controls hide and return
         updateSkipButton(t);
       };
       close.addEventListener("mouseenter", () => showTooltip(close, "Dismiss"));
@@ -1285,7 +1319,7 @@
   function showToast(
     color,
     text,
-    { visibleMs = noticeSeconds * 1000, remainingMs = visibleMs, totalMs = remainingMs, action = null, kind = null } = {}
+    { visibleMs = noticeSeconds * 1000, remainingMs = visibleMs, totalMs = remainingMs, action = null, kind = null, bar = true } = {}
   ) {
     const p = player();
     if (!p) return;
@@ -1333,7 +1367,7 @@
     // Any other notice replaces a running countdown; otherwise the next tick, seeing the countdown
     // gone, would hide this notice (e.g. the skip button jumping past a counted-down segment).
     if (kind !== "countdown") countdownText = "";
-    if (kind !== "section") noticeBusyUntil = Date.now() + visibleMs;
+    if (kind !== "section" && kind !== "peek") noticeBusyUntil = Date.now() + visibleMs;
     if (!action) toast.firstChild.classList.remove("ytsb-hover"); // no pointerleave comes if it stops being clickable under a still mouse
     if (toast.dataset.pos !== position) {
       // Moving corners: hide instantly at the old spot, then fade in at the new one.
@@ -1346,11 +1380,13 @@
     toast.querySelector(".ytsb-dot").style.background = barColor(color);
     toast.querySelector(".ytsb-text").firstChild.data = text; // edit the text in place, no node swap under the mouse
     const fill = toast.querySelector(".ytsb-fill");
-    fill.getAnimations().forEach((a) => a.cancel());
-    fill.animate([{ transform: `scaleX(${Math.max(0, 1 - remainingMs / totalMs)})` }, { transform: "scaleX(1)" }], {
-      duration: Math.max(0, remainingMs),
-      fill: "forwards",
-    });
+    fill.getAnimations().forEach((a) => a.cancel()); // with no bar, the fill stays empty
+    if (bar) {
+      fill.animate([{ transform: `scaleX(${Math.max(0, 1 - remainingMs / totalMs)})` }, { transform: "scaleX(1)" }], {
+        duration: Math.max(0, remainingMs),
+        fill: "forwards",
+      });
+    }
     toast.classList.add("ytsb-show");
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => toast.classList.remove("ytsb-show"), visibleMs);
