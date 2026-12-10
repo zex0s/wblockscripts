@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube SponsorBlock
 // @namespace    https://github.com/zex0s
-// @version      1.7.2
+// @version      1.7.3
 // @description  Skips sponsors and other segments using SponsorBlock data, automatically or with a skip button, colours them on the progress bar and shows a notice when it skips. Settings are in the player settings menu.
 // @match        https://www.youtube.com/*
 // @grant        none
@@ -56,13 +56,13 @@
   let barMode = BAR_MODES[localStorage.getItem(BAR_STORE)] ? localStorage.getItem(BAR_STORE) : "unplayed";
   // How strong the category colours are, for all categories: on the bar (and the
   // menu and notice dots, which match it) and in the "most replayed" graph.
-  // 5% to 100% in 5% steps, set on a page like YouTube's Playback speed.
+  // 0% to 100% in 5% steps, set on a page like YouTube's Playback speed.
   const BAR_STRENGTH_STORE = "ytsb-bar-strength";
   const GRAPH_STRENGTH_STORE = "ytsb-graph-strength";
-  const clampStrength = (v) => Math.min(1, Math.max(0.05, Math.round(v * 20) / 20));
+  const clampStrength = (v) => Math.min(1, Math.max(0, Math.round(v * 20) / 20));
   const storedStrength = (key, fallback) => {
     const v = parseFloat(localStorage.getItem(key));
-    return v >= 0.05 && v <= 1 ? clampStrength(v) : fallback;
+    return v >= 0 && v <= 1 ? clampStrength(v) : fallback;
   };
   let barStrength = storedStrength(BAR_STRENGTH_STORE, 0.5);
   let graphStrength = storedStrength(GRAPH_STRENGTH_STORE, 0.75);
@@ -128,8 +128,7 @@
     .ytsb-strip { position: absolute; top: 0; left: 0; width: 100%; height: 100%; margin: 0; padding: 0; list-style: none;
       pointer-events: none; z-index: 36; opacity: 0.5; }
     /* Opaque inside the 50% strip, so where segments overlap the top one covers the rest instead of mixing. */
-    .ytsb-strip li { position: absolute; top: 0; height: 100%; min-width: 1px; }
-    /* The pill itself is YouTube's hold-for-2x overlay (.ytp-speedmaster-user-edu); we only place it. */
+    .ytsb-strip li { position: absolute; top: 0; height: 100%; min-width: 1px; }    /* The pill itself is YouTube's hold-for-2x overlay (.ytp-speedmaster-user-edu); we only place it. */
     .ytsb-toast { position: absolute; z-index: 70; pointer-events: none; opacity: 0; transition: opacity .2s; }
     .ytsb-toast.ytsb-show { opacity: 1; }
     /* Faint edge, and a timer fill that sweeps left to right until the notice ends. */
@@ -428,10 +427,18 @@
     "|" +
     Math.round(map.getBoundingClientRect().width);
 
+  // YouTube's own white graph: its curve (filled white, fading down, with a white line), or
+  // in the older player the filled rects clipped to the shape. Hidden where we colour it.
+  const NATIVE_HEAT = "path.ytp-modern-heat-map, rect.ytp-heat-map-graph, rect.ytp-heat-map-hover";
+
   function drawHeatMap(video) {
     const map = document.querySelector("#movie_player .ytp-heat-map-container");
     if (!map) return;
     map.querySelectorAll(".ytsb-heat").forEach((g) => g.remove());
+    map.querySelectorAll("[data-ytsb-masked]").forEach((n) => {
+      n.removeAttribute("mask");
+      n.removeAttribute("data-ytsb-masked");
+    });
     const mapRect = map.getBoundingClientRect();
     if (!mapRect.width) return; // not laid out yet (shown on hover): try again then, so don't mark it done
     map._ytsbKey = heatKey(map);
@@ -447,6 +454,14 @@
       if (!(ch.width > 0)) continue;
       const defs = svgEl("defs");
       const group = svgEl("g", { class: "ytsb-heat" }, defs);
+      // Where YouTube's white graph shows: everywhere except under our colours (soft at faded ends).
+      const nativeId = "ytsb-heat-" + ++heatId + "-native";
+      const nativeMask = svgEl(
+        "mask",
+        { id: nativeId, maskUnits: "userSpaceOnUse", x: -10, y: -10, width: 1020, height: 120 },
+        svgEl("rect", { x: -10, y: -10, width: 1020, height: 120, fill: "white" })
+      );
+      defs.append(nativeMask);
       for (const s of shown) {
         const start = Math.max((s.start / video.duration) * 100, ch.start);
         const end = Math.min((s.end / video.duration) * 100, ch.start + ch.width);
@@ -467,40 +482,58 @@
           end === (s.end / video.duration) * 100 && !others.some((o) => o.end > s.end && o.start <= s.end + 0.05)
             ? Math.min(fade, w / 2)
             : 0;
-        const stop = (offset, opacity) => svgEl("stop", { offset, "stop-color": "white", "stop-opacity": opacity });
-        defs.append(
+        // Horizontal coverage, solid in the middle and fading at soft ends: white for our
+        // colour's mask, black to dim the same stretch of YouTube's white graph. The strength
+        // mixes the two: YouTube's white is dimmed by as much as our colour shows, so the graph
+        // stays as visible as normal at any strength (5% is nearly all white, 100% all colour).
+        const ends = (tone, amount) =>
           svgEl(
             "linearGradient",
-            { id: id + "-ends", gradientUnits: "userSpaceOnUse", x1: x, x2: x + w, y1: 0, y2: 0 },
-            stop(0, fadeLeft ? 0 : 1),
-            stop(fadeLeft / w, 1),
-            stop(1 - fadeRight / w, 1),
-            stop(1, fadeRight ? 0 : 1)
-          ),
+            { id: `${id}-ends-${tone}`, gradientUnits: "userSpaceOnUse", x1: x, x2: x + w, y1: 0, y2: 0 },
+            ...[
+              [0, fadeLeft ? 0 : 1],
+              [fadeLeft / w, 1],
+              [1 - fadeRight / w, 1],
+              [1, fadeRight ? 0 : 1],
+            ].map(([offset, opacity]) => svgEl("stop", { offset, "stop-color": tone, "stop-opacity": opacity * amount }))
+          );
+        defs.append(
+          ends("white", 1),
+          ends("black", graphStrength),
           svgEl(
             "mask",
-            { id: id + "-mask", maskUnits: "userSpaceOnUse", x: -10, y: -10, width: 1020, height: 120 },
-            svgEl("rect", { x, y: -10, width: w, height: 120, fill: `url(#${id}-ends)` })
+            // By transparency, so the soft ends fade evenly rather than dimming first.
+            { id: id + "-mask", maskUnits: "userSpaceOnUse", x: -10, y: -10, width: 1020, height: 120, style: "mask-type: alpha" },
+            svgEl("rect", { x, y: -10, width: w, height: 120, fill: `url(#${id}-ends-white)` })
           ),
+          // Like YouTube's own white fill: the colour at the top of the graph fading to clear at the bottom.
           svgEl(
             "linearGradient",
-            { id: id + "-fill", x1: 0, x2: 0, y1: 0, y2: 1 },
+            { id: id + "-fill", gradientUnits: "userSpaceOnUse", x1: 0, x2: 0, y1: 0, y2: 100 },
             svgEl("stop", { offset: 0, "stop-color": color, "stop-opacity": graphStrength }),
             svgEl("stop", { offset: 1, "stop-color": color, "stop-opacity": 0 })
           )
         );
+        nativeMask.append(svgEl("rect", { x, y: -10, width: w, height: 120, fill: `url(#${id}-ends-black)` }));
         group.append(
           svgEl("path", {
             d,
             fill: `url(#${id}-fill)`,
             stroke: line ? color : "none",
-            "stroke-opacity": Math.min(1, graphStrength + 0.3), // the line stays a step stronger than the fill (full from 70%)
+            "stroke-opacity": graphStrength, // replaces YouTube's white line at the same weight
             "stroke-width": "2px",
             mask: `url(#${id}-mask)`,
           })
         );
       }
-      if (group.childNodes.length > 1) svg.append(group);
+      if (group.childNodes.length > 1) {
+        svg.append(group);
+        for (const n of svg.querySelectorAll(NATIVE_HEAT)) {
+          if (n.closest(".ytsb-heat")) continue;
+          n.setAttribute("mask", `url(#${nativeId})`);
+          n.setAttribute("data-ytsb-masked", "");
+        }
+      }
     }
   }
 
@@ -1082,10 +1115,54 @@
     return svg;
   }
 
+  // The category's marker in the menu, in its colour, saying where it shows: a short bar
+  // (bar only), a small "most replayed" curve (graph only), the curve over the bar (both),
+  // or a dot (neither).
   function marker(c) {
-    const d = el("span", { className: c.bar ? "ytsb-mark ytsb-on-bar" : "ytsb-mark" });
-    d.style.background = barColor(c.color);
-    return d;
+    if (!c.graph) {
+      const d = el("span", { className: c.bar ? "ytsb-mark ytsb-on-bar" : "ytsb-mark" });
+      d.style.background = barColor(c.color);
+      return d;
+    }
+    const id = "ytsb-mark-" + ++heatId;
+    const lift = c.bar ? -3 : 0; // the curve sits higher when the bar is under it
+    // Narrower than the bar marker, so with its round ends the curve stays inside the bar's width.
+    const curve = "M5.6 16C7.2 16 7.6 10 9.2 10S10.8 13 12.4 13 14 9 15.6 9 17.2 16 18.4 16";
+    // Same look as the bar dots: the colour at the bar strength over a faint white base.
+    const tinted = (attrs) => [
+      svgEl("path", { ...attrs, opacity: 0.2, ...(attrs.stroke ? { stroke: "white" } : { fill: attrs.fill === "none" ? "none" : "white" }) }),
+      svgEl("path", { ...attrs, opacity: barStrength }),
+    ];
+    return svgEl(
+      "svg",
+      { width: 24, height: 24, viewBox: "0 0 24 24" },
+      svgEl(
+        "defs",
+        {},
+        // Fill under the line: the colour at the bar strength (50% by default) fading to clear.
+        svgEl(
+          "linearGradient",
+          { id, x1: 0, x2: 0, y1: 0, y2: 1 },
+          svgEl("stop", { offset: 0, "stop-color": c.color, "stop-opacity": 1 }),
+          svgEl("stop", { offset: 1, "stop-color": c.color, "stop-opacity": 0 })
+        ),
+        // The line's own shape cut out of the fill, so the fill never sits under the line
+        // (which brightened it and read as a second line).
+        svgEl(
+          "mask",
+          { id: id + "-cut", maskUnits: "userSpaceOnUse", x: 0, y: -4, width: 24, height: 28, style: "mask-type: luminance" },
+          svgEl("rect", { x: 0, y: -4, width: 24, height: 28, fill: "white" }),
+          svgEl("path", { d: curve, fill: "none", stroke: "black", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round" })
+        )
+      ),
+      svgEl(
+        "g",
+        { transform: `translate(0 ${lift})` },
+        svgEl("path", { d: curve + "Z", fill: `url(#${id})`, opacity: barStrength, mask: `url(#${id}-cut)` }),
+        ...tinted({ d: curve, fill: "none", stroke: c.color, "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round" })
+      ),
+      ...(c.bar ? tinted({ d: "M5.75 15.5h12.5a1.75 1.75 0 0 1 0 3.5H5.75a1.75 1.75 0 0 1 0-3.5Z", fill: c.color }) : [])
+    );
   }
 
   function summary(c) {
@@ -1210,7 +1287,7 @@
     const slider = el("input", {
       className: "ytp-input-slider ytp-speedslider ytp-varispeed-input-slider",
       type: "range",
-      min: "0.05",
+      min: "0",
       max: "1",
       step: "0.05",
       "aria-label": "Colour strength",
@@ -1219,7 +1296,7 @@
       v = clampStrength(v);
       set(v);
       slider.value = v;
-      slider.style.setProperty("--yt-slider-shape-gradient-percent", ((v - 0.05) / 0.95) * 100 + "%");
+      slider.style.setProperty("--yt-slider-shape-gradient-percent", v * 100 + "%");
       value.textContent = sliderText.textContent = percent(v);
     };
     slider.addEventListener("input", () => apply(+slider.value));
