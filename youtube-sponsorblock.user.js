@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube SponsorBlock
 // @namespace    https://github.com/zex0s
-// @version      1.7.3
+// @version      1.8.0
 // @description  Skips sponsors and other segments using SponsorBlock data, automatically or with a skip button, colours them on the progress bar and shows a notice when it skips. Settings are in the player settings menu.
 // @match        https://www.youtube.com/*
 // @grant        none
@@ -67,6 +67,13 @@
   let barStrength = storedStrength(BAR_STRENGTH_STORE, 0.5);
   let graphStrength = storedStrength(GRAPH_STRENGTH_STORE, 0.75);
   const percent = (v) => Math.round(v * 100) + "%";
+  // How long one-off notices stay up, 1 to 10 seconds in half seconds (default 3).
+  const NOTICE_STORE = "ytsb-notice-seconds";
+  let noticeSeconds = (() => {
+    const v = parseFloat(localStorage.getItem(NOTICE_STORE));
+    return v >= 1 && v <= 10 ? Math.round(v * 2) / 2 : 3;
+  })();
+  const seconds = (v) => `${v}s`;
   const COUNTDOWN_STORE = "ytsb-countdown";
   let countdown = localStorage.getItem(COUNTDOWN_STORE) !== "false"; // on by default
 
@@ -85,6 +92,8 @@
       const mine = saved[k] || {};
       s[k] = { color: d.color, bar: d.bar, skip: d.skip, manual: false,...(old ? { color: mine.color ?? d.color } : mine) };
       s[k].graph ??= s[k].bar; // "most replayed" graph colouring: as the bar until chosen separately
+      // Countdown to end: the last 5 seconds for categories that are skipped or shown, until chosen.
+      s[k].endCountdown ??= s[k].skip || s[k].manual || s[k].bar || s[k].graph ? "last5" : "off";
     }
     return s;
   }
@@ -166,14 +175,14 @@
     .ytsb-toast .ytsb-cancel { transform: translateY(100%); opacity: 0; }
     .ytsb-toast .ytp-speedmaster-user-edu { transition: background-color .25s; }
     .ytsb-toast .ytp-speedmaster-icon { transition: color .25s; }
-    /* During a countdown the bubble is a button: hover fades it light like the skip button and offers to cancel.
-       Hover is the ytsb-hover class, set from pointer enter/leave: Safari drops CSS :hover for a moment each
-       time the countdown text under a still mouse changes, which flashed the bubble every second. */
-    .ytsb-toast.ytsb-show.ytsb-countdown .ytp-speedmaster-user-edu { pointer-events: auto; cursor: pointer; }
-    .ytsb-toast.ytsb-countdown .ytp-speedmaster-user-edu.ytsb-hover { background: rgba(255, 255, 255, .9); }
-    .ytsb-toast.ytsb-countdown .ytp-speedmaster-user-edu.ytsb-hover * { color: #0f0f0f; }
-    .ytsb-toast.ytsb-countdown .ytsb-hover .ytsb-labels > .ytsb-text { transform: translateY(-100%); opacity: 0; }
-    .ytsb-toast.ytsb-countdown .ytsb-hover .ytsb-labels > .ytsb-cancel { transform: none; opacity: 1; }
+    /* A notice with an action (cancel auto skip, undo skip, skip this section) is a button: hover fades it
+       light like the skip button and rolls in the action. Hover is the ytsb-hover class, set from pointer
+       enter/leave: Safari drops CSS :hover for a moment each time the text under a still mouse changes. */
+    .ytsb-toast.ytsb-show.ytsb-clickable .ytp-speedmaster-user-edu { pointer-events: auto; cursor: pointer; }
+    .ytsb-toast.ytsb-clickable .ytp-speedmaster-user-edu.ytsb-hover { background: rgba(255, 255, 255, .9); }
+    .ytsb-toast.ytsb-clickable .ytp-speedmaster-user-edu.ytsb-hover * { color: #0f0f0f; }
+    .ytsb-toast.ytsb-clickable .ytsb-hover .ytsb-labels > .ytsb-text { transform: translateY(-100%); opacity: 0; }
+    .ytsb-toast.ytsb-clickable .ytsb-hover .ytsb-labels > .ytsb-cancel { transform: none; opacity: 1; }
     .ytsb-fill { position: absolute; inset: 0; z-index: -1; background: rgba(255, 255, 255, .08);
       transform-origin: left; transform: scaleX(0); }
     .ytsb-toast[data-pos^=top] { top: 0; }
@@ -210,7 +219,12 @@
     .ytsb-panel .ytp-menuitem:not([role=menuitemradio]) > .ytp-menuitem-label:first-child { padding-left: 8px; }
     /* Hover painted on the cells, which carry YouTube's 8px end radii: a table row's own background stays square. */
     .ytsb-act.ytp-menuitem:hover { background-color: transparent; }
-    .ytsb-act.ytp-menuitem:hover > * { background-color: rgba(255, 255, 255, .1); }    .ytsb-color { width: 28px; height: 18px; padding: 0; border: none; background: none; cursor: pointer; vertical-align: middle; }
+    .ytsb-act.ytp-menuitem:hover > * { background-color: rgba(255, 255, 255, .1); }    /* Time saved rows: plain information, looking like normal rows (YouTube greys aria-disabled ones). */
+    .ytsb-stat { cursor: default; }
+    .ytsb-stat > * { opacity: 1 !important; }
+    .ytsb-stat .ytp-menuitem-label { color: #fff !important; }
+    .ytsb-stat .ytp-menuitem-content { color: rgba(255, 255, 255, .7) !important; }
+    .ytsb-color { width: 28px; height: 18px; padding: 0; border: none; background: none; cursor: pointer; vertical-align: middle; }
     .ytsb-color::-webkit-color-swatch-wrapper { padding: 0; }
     .ytsb-color::-webkit-color-swatch { border: none; border-radius: 4px; }
   `;
@@ -305,6 +319,7 @@
     videoLabel = null;
     cancelled.clear();
     dismissed.clear();
+    sectionSeg = lengthShownFor = null;
     drawBar();
     showVideoLabel();
     try {
@@ -635,11 +650,150 @@
       const text = `Skipping ${CATEGORIES[next.cat].name.toLowerCase()} in ${n}`;
       if (text !== countdownText) {
         countdownText = text;
-        showToast(settings[next.cat].color, text, ((next.start - t) / video.playbackRate) * 1000, COUNTDOWN_SECONDS * 1000, true);
+        showToast(settings[next.cat].color, text, {
+          remainingMs: ((next.start - t) / video.playbackRate) * 1000,
+          totalMs: COUNTDOWN_SECONDS * 1000,
+          action: { label: "Cancel auto skip", run: cancelCountdown },
+          kind: "countdown",
+        });
       }
     } else if (countdownText) {
       countdownText = ""; // seeked away or turned off: drop the countdown
       hideToast();
+    }
+  }
+
+  // ---- Time saved: how many skips of each kind and how much they jumped over, kept across
+  // videos and tabs (read and written fresh each time, so tabs don't overwrite each other).
+  const STATS_STORE = "ytsb-stats";
+  function loadStats() {
+    try {
+      const s = JSON.parse(localStorage.getItem(STATS_STORE));
+      if (s?.auto && s?.manual) return s;
+    } catch {}
+    return { auto: { count: 0, seconds: 0 }, manual: { count: 0, seconds: 0 } };
+  }
+  function addStat(kind, seconds, sign = 1) {
+    const stats = loadStats();
+    stats[kind].count = Math.max(0, stats[kind].count + sign);
+    stats[kind].seconds = Math.max(0, stats[kind].seconds + sign * seconds);
+    localStorage.setItem(STATS_STORE, JSON.stringify(stats));
+  }
+
+  // Skip from here to `to`: counted in the stats, and the "Skipped …" notice offers to undo it
+  // (hover rolls in "Undo skip"). Undoing jumps back, takes it off the stats, and keeps any
+  // auto skip in that stretch from firing again until playback leaves it.
+  function skipTo(s, to, kind) {
+    const video = mainVideo();
+    if (!video) return;
+    const from = video.currentTime;
+    const saved = Math.max(0, to - from);
+    video.currentTime = to;
+    addStat(kind, saved);
+    // Wherever this lands is a fresh entry into that section, even if playback was in it just
+    // before (a click into the middle of a skipped section skips before any tick sees it leave).
+    sectionSeg = lengthShownFor = null;
+    const color = settings[s.cat].color;
+    showToast(color, `Skipped ${CATEGORIES[s.cat].name.toLowerCase()}`, {
+      action: {
+        label: "Undo skip",
+        run: () => {
+          const v = mainVideo();
+          if (!v) return;
+          for (const o of segments) if (isAuto(o) && o.start < to && o.end > from) cancelled.add(o);
+          v.currentTime = from;
+          addStat(kind, saved, -1);
+          // Redo skips again from here, whose notice offers Undo again: back and forth as often as wanted.
+          showToast(color, "Skip undone", { action: { label: "Redo skip", run: () => skipTo(s, to, kind) } });
+        },
+      },
+    });
+  }
+
+  // ---- Section notices, for sections that are played rather than auto skipped (manual skip,
+  // or just shown on the bar or graph): its length when it starts (if long enough, a global
+  // setting), and/or a countdown to its end (per category: the last 5 seconds or the whole
+  // section). Clicking either skips the section. They give way to every other notice.
+  const LENGTH_STORE = "ytsb-length-notice";
+  const LENGTH_NOTICES = { off: "Off", s0: "Any length", s15: "Over 15 seconds", s30: "Over 30 seconds", s60: "Over 1 minute", s120: "Over 2 minutes", s300: "Over 5 minutes" };
+  let lengthNotice = LENGTH_NOTICES[localStorage.getItem(LENGTH_STORE)] ? localStorage.getItem(LENGTH_STORE) : "off";
+  const END_COUNTDOWNS = { off: "Off", last5: "Last 5 seconds", whole: "Whole section" };
+
+  // 75 -> "1:15", 3725 -> "1:02:05"
+  const clock = (sec) => {
+    const s = Math.max(0, Math.round(sec));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const r = String(s % 60).padStart(2, "0");
+    return h ? `${h}:${String(m).padStart(2, "0")}:${r}` : `${m}:${r}`;
+  };
+
+  function sectionAt(t) {
+    return (
+      segments
+        .filter((s) => {
+          const c = settings[s.cat];
+          if (!c || t < s.start || t >= s.end - 0.05) return false;
+          return c.skip ? cancelled.has(s) : c.manual || c.bar || c.graph;
+        })
+        .sort(onTop)[0] || null
+    );
+  }
+
+  let sectionSeg = null;
+  let sectionText = "";
+  let lengthShownFor = null;
+  let lengthUntil = 0; // when the length notice for lengthShownFor ends
+  let sectionRetry = 0;
+  function updateSectionNotice(video, t) {
+    const s = sectionAt(t);
+    if (s !== sectionSeg) {
+      if (toastKind === "section") hideToast(); // its countdown or length belongs to the section just left
+      sectionSeg = s;
+      sectionText = "";
+      lengthShownFor = null; // coming back into a section shows its length again
+    }
+    if (!s || position === "off" || countdownText) return;
+    if (Date.now() < noticeBusyUntil) {
+      // Another notice first. Look again when it ends: while paused nothing else would.
+      clearTimeout(sectionRetry);
+      sectionRetry = setTimeout(() => {
+        const v = mainVideo();
+        if (v && !inAd()) updateSectionNotice(v, v.currentTime);
+      }, noticeBusyUntil - Date.now() + 50);
+      return;
+    }
+    const c = settings[s.cat];
+    const name = CATEGORIES[s.cat].name;
+    const skipAction = {
+      label: `Skip ${name}`,
+      run: () => skipTo(s, chainEnd(s, (o) => o === s || isSkippable(o)), "manual"),
+    };
+    const left = (s.end - t) / video.playbackRate; // real seconds
+    const mode = c.endCountdown || "off";
+    if (mode === "whole" || (mode === "last5" && left <= COUNTDOWN_SECONDS)) {
+      const text = `${name} ends in ${clock(Math.ceil(left))}`;
+      if (text !== sectionText) {
+        sectionText = text;
+        const total = mode === "whole" ? (s.end - s.start) / video.playbackRate : COUNTDOWN_SECONDS;
+        showToast(c.color, text, { remainingMs: left * 1000, totalMs: total * 1000, action: skipAction, kind: "section" });
+      }
+      return;
+    }
+    const min = lengthNotice === "off" ? Infinity : parseInt(lengthNotice.slice(1), 10);
+    if (lengthShownFor !== s && s.end - s.start >= min) {
+      lengthShownFor = s;
+      lengthUntil = Date.now() + noticeSeconds * 1000;
+      sectionText = "";
+    }
+    // While it's up, the length notice shows the time left in the section, ticking down as it plays.
+    const showFor = lengthUntil - Date.now();
+    if (lengthShownFor === s && showFor > 0) {
+      const text = `${name} · ${clock(s.end - t)}`;
+      if (text !== sectionText) {
+        sectionText = text;
+        showToast(c.color, text, { visibleMs: showFor, totalMs: noticeSeconds * 1000, action: skipAction, kind: "section" });
+      }
     }
   }
 
@@ -656,13 +810,12 @@
         continue;
       }
       // Overlapping auto skip segments go in one jump, so one notice and no second skip right after.
-      video.currentTime = chainEnd(s, isAuto);
-      countdownText = ""; // the same bubble now says "Skipped …"
-      notify(s, "Skipped");
+      skipTo(s, chainEnd(s, isAuto), "auto");
       return;
     }
     updateSkipButton(t);
     updateCountdown(video, t);
+    updateSectionNotice(video, t);
     if (muting && !mutedState) {
       mutedState = { wasMuted: video.muted };
       video.muted = true;
@@ -744,8 +897,7 @@
         if (!video || !s) return;
         // Past every skipped segment overlapping this one (manual or auto), so one press, one notice.
         const end = chainEnd(s, isSkippable);
-        video.currentTime = end;
-        notify(s, "Skipped");
+        skipTo(s, end, "manual");
         updateSkipButton(end);
       };
       close._ytsbActivate = () => {
@@ -759,7 +911,7 @@
       close.addEventListener("mouseleave", hideTooltip);
       p.append(wrap);
     }
-    if (seg) wrap.querySelector(".ytsb-skip > span").textContent = `Skip ${CATEGORIES[seg.cat].name.toLowerCase()}`;
+    if (seg) wrap.querySelector(".ytsb-skip > span").textContent = `Skip ${CATEGORIES[seg.cat].name}`;
     else hideTooltip();
     wrap.classList.toggle("ytsb-show", !!seg);
   }
@@ -829,9 +981,20 @@
     return svg;
   }
 
-  // The timer fill covers what has passed of totalMs and sweeps to the end over remainingMs.
-  // isCountdown makes the bubble clickable (hover offers Cancel auto skip).
-  function showToast(color, text, remainingMs = 3000, totalMs = remainingMs, isCountdown = false) {
+  // What the notice on screen is: kind "countdown" (auto skip countdown), "section" (length or
+  // end-of-section notice, which give way to everything else) or null (a one-off notice), and
+  // the action a click runs, if any: { label shown on hover, run }.
+  let toastKind = null;
+  let toastAction = null;
+  let noticeBusyUntil = 0; // until then a one-off or countdown notice is showing: section notices wait
+
+  // Shown for visibleMs (the Notification length setting). The timer fill covers what has passed
+  // of totalMs and sweeps to the end over remainingMs.
+  function showToast(
+    color,
+    text,
+    { visibleMs = noticeSeconds * 1000, remainingMs = visibleMs, totalMs = remainingMs, action = null, kind = null } = {}
+  ) {
     const p = player();
     if (!p) return;
     let toast = p.querySelector(".ytsb-toast");
@@ -860,7 +1023,7 @@
       );
       const pill = toast.firstChild;
       pill.classList.add("ytsb-act");
-      pill._ytsbActivate = cancelCountdown;
+      pill._ytsbActivate = () => toastAction?.run();
       pill.addEventListener("pointerenter", () => pill.classList.add("ytsb-hover"));
       pill.addEventListener("pointerleave", () => pill.classList.remove("ytsb-hover"));
       // Keep presses away from the player: a press there pauses, a hold plays at 2x.
@@ -870,11 +1033,16 @@
       p.append(toast);
     }
     // Set, never cleared and re-added: each countdown tick leaves the hover state alone, so it can't flash.
-    toast.classList.toggle("ytsb-countdown", isCountdown);
+    toast.classList.toggle("ytsb-clickable", !!action);
+    toastAction = action;
+    toastKind = kind;
+    const actionLabel = toast.querySelector(".ytsb-cancel");
+    if (action && actionLabel.textContent !== action.label) actionLabel.textContent = action.label;
     // Any other notice replaces a running countdown; otherwise the next tick, seeing the countdown
     // gone, would hide this notice (e.g. the skip button jumping past a counted-down segment).
-    if (!isCountdown) countdownText = "";
-    if (!isCountdown) toast.firstChild.classList.remove("ytsb-hover"); // no pointerleave comes if it stops being clickable under a still mouse
+    if (kind !== "countdown") countdownText = "";
+    if (kind !== "section") noticeBusyUntil = Date.now() + visibleMs;
+    if (!action) toast.firstChild.classList.remove("ytsb-hover"); // no pointerleave comes if it stops being clickable under a still mouse
     if (toast.dataset.pos !== position) {
       // Moving corners: hide instantly at the old spot, then fade in at the new one.
       toast.style.transition = "none";
@@ -893,7 +1061,7 @@
     });
     toast.classList.add("ytsb-show");
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => toast.classList.remove("ytsb-show"), 3000);
+    toastTimer = setTimeout(() => toast.classList.remove("ytsb-show"), visibleMs);
   }
 
   // ==================== SETTINGS MENU ====================
@@ -901,7 +1069,9 @@
   function hideToast() {
     clearTimeout(toastTimer);
     const toast = player()?.querySelector(".ytsb-toast");
-    toast?.classList.remove("ytsb-show", "ytsb-countdown");
+    toast?.classList.remove("ytsb-show", "ytsb-clickable");
+    toastAction = null;
+    toastKind = null;
     toast?.firstChild.classList.remove("ytsb-hover");
   }
 
@@ -1076,6 +1246,21 @@
     return svg;
   }
 
+  // 24px white menu icons from one path.
+  const menuIcon = (d) => svgEl("svg", { width: 24, height: 24, viewBox: "0 0 24 24", fill: "none" }, svgEl("path", { d, fill: "white" }));
+  // A span with end marks: a section's length.
+  const lengthIcon = () => menuIcon("M3 11h18v2H3ZM3 7h2v10H3ZM19 7h2v10h-2Z");
+  // ▶| like the skip button.
+  const skipButtonIcon = () => menuIcon("M5 18l10-6L5 6v12ZM17 6v12h2V6h-2Z");
+
+  // 45 -> "45s", 512 -> "8m 32s", 4000 -> "1h 6m"
+  const duration = (sec) => {
+    const s = Math.round(sec);
+    if (s < 60) return `${s}s`;
+    if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`;
+    return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
+  };
+
   // Colour strength: a bar or a "most replayed" graph, filled faint to solid.
   const STRENGTH_SHAPES = {
     bar: "M5 9h14a3 3 0 0 1 0 6H5a3 3 0 0 1 0-6Z",
@@ -1215,7 +1400,33 @@
 
   // The choice pages: [options, current choice, what picking one does], by view
   // (or by sub for a category's own choices, which get the category).
+  const PAGE_TITLES = {
+    position: "Notification position",
+    seekbar: "Seek bar",
+    barstrength: "Bar colour strength",
+    graphstrength: "Graph colour strength",
+    noticelength: "Notification length",
+    length: "Section length notice",
+  };
+  const SUB_TITLES = { skip: "Skip", show: "Show", end: "Countdown to end" };
+
   const CHOICES = {
+    end: (cat) => [
+      END_COUNTDOWNS,
+      settings[cat].endCountdown || "off",
+      (k) => {
+        settings[cat].endCountdown = k;
+        saveSettings();
+      },
+    ],
+    length: () => [
+      LENGTH_NOTICES,
+      lengthNotice,
+      (k) => {
+        lengthNotice = k;
+        localStorage.setItem(LENGTH_STORE, k);
+      },
+    ],
     skip: (cat) => [
       SKIP_MODES,
       skipMode(settings[cat]),
@@ -1256,48 +1467,61 @@
     ],
   };
 
-  // The colour strength pages: [current, set, default].
-  const STRENGTH_PAGES = {
-    barstrength: () => [
-      barStrength,
-      (v) => {
+  // The slider pages (built like YouTube's Playback speed): what each sets, its range and step,
+  // the preset chips, the default, and how a value reads.
+  const strengthPage = (current, set, fallback) => ({
+    current, set, fallback, min: 0, max: 1, step: 0.05, presets: [0.25, 0.5, 0.75, 1], format: percent, name: "strength",
+  });
+  const SLIDER_PAGES = {
+    barstrength: () =>
+      strengthPage(barStrength, (v) => {
         barStrength = v;
         localStorage.setItem(BAR_STRENGTH_STORE, v);
         drawBar();
-      },
-      0.5,
-    ],
-    graphstrength: () => [
-      graphStrength,
-      (v) => {
+      }, 0.5),
+    graphstrength: () =>
+      strengthPage(graphStrength, (v) => {
         graphStrength = v;
         localStorage.setItem(GRAPH_STRENGTH_STORE, v);
         drawBar(); // redraws the graph too
+      }, 0.75),
+    noticelength: () => ({
+      current: noticeSeconds,
+      set: (v) => {
+        noticeSeconds = v;
+        localStorage.setItem(NOTICE_STORE, v);
       },
-      0.75,
-    ],
+      fallback: 3,
+      min: 1,
+      max: 10,
+      step: 0.5,
+      presets: [2, 3, 5, 8],
+      format: seconds,
+      name: "notification length",
+    }),
   };
 
   // A page built from YouTube's Playback speed parts (so it looks and behaves
-  // like it): the value, a slider with - and + (5% steps), and preset chips,
-  // the default one labelled like YouTube's "Normal".
-  function strengthPanel(current, set, fallback) {
-    const value = el("span", {}, percent(current));
-    const sliderText = el("p", { className: "ytp-speedslider-text" }, percent(current));
+  // like it): the value, a slider with - and +, and preset chips, the default
+  // one labelled like YouTube's "Normal".
+  function sliderPanel({ current, set, fallback, min, max, step, presets, format, name }) {
+    const clamp = (v) => Math.min(max, Math.max(min, +(Math.round(v / step) * step).toFixed(2)));
+    const value = el("span", {}, format(current));
+    const sliderText = el("p", { className: "ytp-speedslider-text" }, format(current));
     const slider = el("input", {
       className: "ytp-input-slider ytp-speedslider ytp-varispeed-input-slider",
       type: "range",
-      min: "0",
-      max: "1",
-      step: "0.05",
-      "aria-label": "Colour strength",
+      min: String(min),
+      max: String(max),
+      step: String(step),
+      "aria-label": name[0].toUpperCase() + name.slice(1),
     });
     const apply = (v) => {
-      v = clampStrength(v);
+      v = clamp(v);
       set(v);
       slider.value = v;
-      slider.style.setProperty("--yt-slider-shape-gradient-percent", v * 100 + "%");
-      value.textContent = sliderText.textContent = percent(v);
+      slider.style.setProperty("--yt-slider-shape-gradient-percent", ((v - min) / (max - min)) * 100 + "%");
+      value.textContent = sliderText.textContent = format(v);
     };
     slider.addEventListener("input", () => apply(+slider.value));
     const stepButton = (delta) => {
@@ -1305,15 +1529,15 @@
         "button",
         {
           className: "ytp-button ytp-variable-speed-panel-button ytp-variable-speed-panel-increment-button ytsb-act",
-          "aria-label": `${delta < 0 ? "Decrease" : "Increase"} strength 5%`,
+          "aria-label": `${delta < 0 ? "Decrease" : "Increase"} ${name} ${format(step)}`,
         },
         el("span", {}, delta < 0 ? "-" : "+")
       );
       b._ytsbActivate = () => apply(+slider.value + delta);
       return b;
     };
-    const chips = [0.25, 0.5, 0.75, 1].map((v) => {
-      const b = el("button", { className: "ytp-button ytp-variable-speed-panel-preset-button ytp-variable-speed-panel-button ytsb-act" }, el("span", {}, percent(v)));
+    const chips = presets.map((v) => {
+      const b = el("button", { className: "ytp-button ytp-variable-speed-panel-preset-button ytp-variable-speed-panel-button ytsb-act" }, el("span", {}, format(v)));
       b._ytsbActivate = () => apply(v);
       return el(
         "div",
@@ -1330,9 +1554,9 @@
       el(
         "div",
         { className: "ytp-variable-speed-panel-slider-container" },
-        stepButton(-0.05),
+        stepButton(-step),
         el("div", { className: "ytp-input-slider-section" }, el("div", { className: "ytp-speedslider-indicator-container" }, sliderText), slider),
-        stepButton(0.05)
+        stepButton(step)
       ),
       el("div", { className: "ytp-variable-speed-panel-chips" }, ...chips)
     );
@@ -1356,21 +1580,7 @@
       el(
         "span",
         { className: "ytp-panel-title", role: "heading", "aria-level": "2" },
-        view === "position"
-          ? "Notification position"
-          : view === "seekbar"
-            ? "Seek bar"
-            : view === "barstrength"
-              ? "Bar colour strength"
-              : view === "graphstrength"
-                ? "Graph colour strength"
-            : sub === "skip"
-              ? "Skip"
-              : sub === "show"
-                ? "Show"
-                : view
-                  ? CATEGORIES[view].name
-                  : "SponsorBlock"
+        sub ? SUB_TITLES[sub] : PAGE_TITLES[view] || (view ? CATEGORIES[view].name : "SponsorBlock")
       )
     );
     header.style.cursor = "pointer";
@@ -1386,6 +1596,13 @@
           content: POSITIONS[position],
           popup: true,
           onclick: () => showPanel(menu, "position"),
+        }),
+        menuRow({
+          label: "Notification length",
+          icon: timerIcon(),
+          content: seconds(noticeSeconds),
+          popup: true,
+          onclick: () => showPanel(menu, "noticelength"),
         }),
         menuRow({ label: "Seek bar", icon: seekBarIcon(), content: BAR_MODES[barMode], popup: true, onclick: () => showPanel(menu, "seekbar") }),
         menuRow({
@@ -1413,6 +1630,13 @@
             localStorage.setItem(COUNTDOWN_STORE, String(countdown));
             r.setAttribute("aria-checked", String(countdown));
           },
+        }),
+        menuRow({
+          label: "Section length notice",
+          icon: lengthIcon(),
+          content: LENGTH_NOTICES[lengthNotice],
+          popup: true,
+          onclick: () => showPanel(menu, "length"),
         })
       );
       for (const [k, d] of Object.entries(CATEGORIES)) {
@@ -1420,8 +1644,28 @@
           menuRow({ label: d.name, icon: marker(settings[k]), content: summary(settings[k]), popup: true, onclick: () => showPanel(menu, k) })
         );
       }
-    } else if (STRENGTH_PAGES[view]) {
-      body = strengthPanel(...STRENGTH_PAGES[view]());
+      // Time saved, below a divider like the one between our rows and YouTube's: plain rows
+      // (aria-disabled, so YouTube gives them no hover), not settings.
+      const stats = loadStats();
+      const statRow = (label, icon, s) =>
+        el(
+          "div",
+          { className: "ytp-menuitem ytsb-stat", role: "menuitem", "aria-disabled": "true" },
+          el("div", { className: "ytp-menuitem-icon" }, icon),
+          el("div", { className: "ytp-menuitem-label" }, label),
+          el("div", { className: "ytp-menuitem-content" }, `${s.count} · ${duration(s.seconds)}`)
+        );
+      list.append(
+        zxDivider(),
+        statRow("Auto skipped", icon(), stats.auto),
+        statRow("Manually skipped", skipButtonIcon(), stats.manual),
+        statRow("Total time saved", timerIcon(), {
+          count: stats.auto.count + stats.manual.count,
+          seconds: stats.auto.seconds + stats.manual.seconds,
+        })
+      );
+    } else if (SLIDER_PAGES[view]) {
+      body = sliderPanel(SLIDER_PAGES[view]());
     } else if (CHOICES[sub || view]) {
       // Radio rows like Quality's, but picking one stays on this page so you
       // can try the options: a corner previews the notice, the bar and graph redraw.
@@ -1456,6 +1700,12 @@
       list.append(
         menuRow({ label: "Skip", content: SKIP_MODES[skipMode(c)], popup: true, onclick: () => showPanel(menu, "skip:" + view) }),
         menuRow({ label: "Show", content: SHOW_MODES[showMode(c)], popup: true, onclick: () => showPanel(menu, "show:" + view) }),
+        menuRow({
+          label: "Countdown to end",
+          content: END_COUNTDOWNS[c.endCountdown || "off"],
+          popup: true,
+          onclick: () => showPanel(menu, "end:" + view),
+        }),
         menuRow({ label: "Colour", content: picker, onclick: () => picker.click() })
       );
     }
@@ -1571,7 +1821,15 @@
     tick();
     clipBar();
   });
-  onVideo("seeked", clipBar);
+  onVideo("seeked", () => {
+    clipBar();
+    // Landing anywhere (a click on the bar, a key, a skip) is a fresh entry into the section
+    // there: its notice shows again, with the time left from that point. Checked now, as no
+    // further ticks come while paused.
+    sectionSeg = lengthShownFor = null;
+    const video = mainVideo();
+    if (video && !inAd()) updateSectionNotice(video, video.currentTime);
+  });
   // Chapter pieces move when the player resizes (window, theatre, fullscreen).
   let resizeTimer = 0;
   window.addEventListener("resize", () => {
