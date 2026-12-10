@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube SponsorBlock
 // @namespace    https://github.com/zex0s
-// @version      1.9.8
+// @version      1.9.9
 // @description  Skips sponsors and other segments using SponsorBlock data, automatically or with a skip button, colours them on the progress bar and shows a notice when it skips. Settings are in the player settings menu.
 // @match        https://www.youtube.com/*
 // @grant        none
@@ -18,7 +18,7 @@
   "use strict";
 
   const API = "https://sponsor.ajay.app/api/skipSegments/";
-  const VERSION = "1.9.8"; // keep in step with @version above (shown at the bottom of the menu)
+  const VERSION = "1.9.9"; // keep in step with @version above (shown at the bottom of the menu)
   const CATEGORIES = {
     // Defaults for a new user. skip: auto skip; manual: skip button; bar/graph: where the
     // colour shows; endCountdown: off, last5 or whole. Notices are on for all of them unless
@@ -601,15 +601,17 @@
         const x = ((start - ch.start) / ch.width) * 1000;
         const w = ((end - start) / ch.width) * 1000;
         // Soft ends (about 10px) where the colour really ends. Not where it runs on into
-        // another graph colour (touching or overlapping), nor at a chapter split.
+        // another graph colour (touching or overlapping), nor at a chapter split or the graph's ends.
         const fade = (10 / r.width) * 1000;
         const others = shown.filter((o) => o !== s);
         const fadeLeft =
-          start === (s.start / video.duration) * 100 && !others.some((o) => o.start < s.start && o.end >= s.start - 0.05)
+          start > ch.start && !others.some((o) => o.start < s.start && o.end >= s.start - 0.05)
             ? Math.min(fade, w / 2)
             : 0;
         const fadeRight =
-          end === (s.end / video.duration) * 100 && !others.some((o) => o.end > s.end && o.start <= s.end + 0.05)
+          end === (s.end / video.duration) * 100 &&
+          end < ch.start + ch.width &&
+          !others.some((o) => o.end > s.end && o.start <= s.end + 0.05)
             ? Math.min(fade, w / 2)
             : 0;
         // Horizontal coverage, solid in the middle and fading at soft ends: white for our
