@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube SponsorBlock
 // @namespace    https://github.com/zex0s
-// @version      1.9.4
+// @version      1.9.5
 // @description  Skips sponsors and other segments using SponsorBlock data, automatically or with a skip button, colours them on the progress bar and shows a notice when it skips. Settings are in the player settings menu.
 // @match        https://www.youtube.com/*
 // @grant        none
@@ -18,7 +18,7 @@
   "use strict";
 
   const API = "https://sponsor.ajay.app/api/skipSegments/";
-  const VERSION = "1.9.4"; // keep in step with @version above (shown at the bottom of the menu)
+  const VERSION = "1.9.5"; // keep in step with @version above (shown at the bottom of the menu)
   const CATEGORIES = {
     // Defaults for a new user. skip: auto skip; manual: skip button; bar/graph: where the
     // colour shows; endCountdown: off, last5 or whole. Notices are on for all of them unless
@@ -149,9 +149,12 @@
     .ytsb-strip li { position: absolute; top: 0; height: 100%; min-width: 1px; }    /* The pill itself is YouTube's hold-for-2x overlay (.ytp-speedmaster-user-edu); we only place it. */
     .ytsb-toast { position: absolute; z-index: 70; pointer-events: none; opacity: 0; transition: opacity .2s; }
     .ytsb-toast.ytsb-show { opacity: 1; }
-    /* Faint edge, and a timer fill that sweeps left to right until the notice ends. */
+    /* Faint edge, and a timer line tracing it clockwise until the notice ends (dark on a hovered, light bubble). */
     .ytsb-toast .ytp-speedmaster-user-edu { position: relative; overflow: hidden; isolation: isolate;
       box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14); }
+    .ytsb-edge { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+    .ytsb-edge path { fill: none; stroke: rgba(255, 255, 255, .35); stroke-width: 1.5; stroke-linecap: round; transition: stroke .25s; }
+    .ytsb-toast.ytsb-clickable .ytsb-hover .ytsb-edge path { stroke: rgba(0, 0, 0, .3); }
     /* Skip button, like YouTube's skip-ad / Netflix's skip intro: above the controls, lower when they hide. */
     /* One pill. On hover it grows to the left, revealing a round dismiss (x) inside it, so the player stays clean.
        The wrapper's transparent left padding is where the x will be: pointing there grows the pill too, so the x
@@ -180,20 +183,23 @@
     .ytsb-skipwrap.ytsb-nodismiss .ytsb-dwrap { width: 0 !important; }
     .ytsb-skipwrap.ytsb-nodismiss .ytsb-skip { padding-left: 18px !important; }
     .ytsb-skip svg { width: 24px; height: 24px; fill: currentColor; }
-    /* Timer fill, as on the notices, across the skip part: the x growing in doesn't move it, and the
-       x's space (always behind the fill's edge) gets the same tint, so the fill runs on into it. No
-       corners of its own: the pill rounds both. */
+    /* Timer fill: one fill across the whole pill, from its left edge, so with the x in view it
+       starts at the x (nothing lit at the start of a section) and scales with the pill as it grows. */
+    .ytsb-pill { position: relative; isolation: isolate; }
     .ytsb-skip { position: relative; isolation: isolate; }
-    .ytsb-dwrap { background: rgba(255, 255, 255, .08); }
-    /* Three layers in the skip part: the light fill; the hover's white rounded shape over it (so
-       outside the shape's corners the light fill carries on); a dark fill clipped to that shape. */
-    .ytsb-sfill { position: absolute; inset: 0; z-index: -3; background: rgba(255, 255, 255, .08);
+    .ytsb-sfill { position: absolute; inset: 0; z-index: -1; background: rgba(255, 255, 255, .08);
       transform-origin: left; transform: scaleX(0); pointer-events: none; }
+    /* Over the skip part on hover: the white rounded shape (outside its corners the pill's light fill
+       carries on), and on it a dark twin of the fill clipped to that shape. The twin spans the pill too
+       (reaching left over the x's space, --ytsb-dw), so its edge lines up with the light one. */
+    .ytsb-skipwrap { --ytsb-dw: 0px; }
+    .ytsb-skipwrap:is(:hover, :focus-within):not(.ytsb-nodismiss) { --ytsb-dw: 40px; }
     .ytsb-skip::before { content: ""; position: absolute; inset: 0; z-index: -2; border-radius: 20px;
       background: transparent; transition: background-color .1s; pointer-events: none; }
     .ytsb-sclip { position: absolute; inset: 0; z-index: -1; border-radius: 20px; overflow: hidden;
       opacity: 0; transition: opacity .1s; pointer-events: none; }
-    .ytsb-sclip .ytsb-sfill { z-index: auto; background: rgba(0, 0, 0, .08); }
+    .ytsb-sclip .ytsb-sfill { z-index: auto; left: calc(-1 * var(--ytsb-dw)); background: rgba(0, 0, 0, .08);
+      transition: left .25s ease; }
     .ytsb-skip:hover::before, .ytsb-skip:focus-visible::before { background: rgba(255, 255, 255, .9); }
     .ytsb-skip:hover .ytsb-sclip, .ytsb-skip:focus-visible .ytsb-sclip { opacity: 1; }
     .ytsb-skip:hover, .ytsb-skip:focus-visible { color: #0f0f0f; outline: none; }
@@ -214,8 +220,6 @@
     :is(.ytsb-toast.ytsb-clickable, .ytsb-videolabel) .ytp-speedmaster-user-edu.ytsb-hover * { color: #0f0f0f; }
     :is(.ytsb-toast.ytsb-clickable, .ytsb-videolabel) .ytsb-hover .ytsb-labels > .ytsb-text { transform: translateY(-100%); opacity: 0; }
     :is(.ytsb-toast.ytsb-clickable, .ytsb-videolabel) .ytsb-hover .ytsb-labels > .ytsb-cancel { transform: none; opacity: 1; }
-    .ytsb-fill { position: absolute; inset: 0; z-index: -1; background: rgba(255, 255, 255, .08);
-      transform-origin: left; transform: scaleX(0); }
     .ytsb-toast[data-pos^=top] { top: 0; }
     .ytsb-toast[data-pos^=bottom] { bottom: 80px; transition: opacity .2s, bottom .25s; }
     /* A bottom-right notice moves up above the skip button while it shows (they would sit on top of each other). */
@@ -266,9 +270,9 @@
     .ytsb-mark.ytsb-on-bar { width: 16px; height: 4px; border-radius: 2px; margin: 10px 4px; }
     .ytsb-panel .ytp-menuitem-label { white-space: nowrap; } /* so the panel's natural width fits each label */
     /* Long pages: the header stays and the rows scroll under it. */
-    .ytsb-panel:has(> .ytp-panel-menu) { display: flex; flex-direction: column; overflow: hidden !important; }
+    .ytsb-panel:has(> .ytsb-scroll) { display: flex; flex-direction: column; overflow: hidden !important; }
     .ytsb-panel > .ytp-panel-header { flex: none; }
-    .ytsb-panel > .ytp-panel-menu { display: block; flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+    .ytsb-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
     /* Text-only rows start where the icons do in rows that have one (16px in). */
     .ytsb-panel .ytp-menuitem:not([role=menuitemradio]) > .ytp-menuitem-label:first-child { padding-left: 8px; }
     /* Hover painted on the cells, which carry YouTube's 8px end radii: a table row's own background stays square. */
@@ -733,7 +737,14 @@
     cancelled.add(s);
     countdownText = "";
     countdownSeg = null;
-    showToast(settings[s.cat].color, "Auto skip cancelled");
+    // Its timer fill carries on from the countdown's, to where the section starts.
+    const video = mainVideo();
+    const leftMs = video ? Math.max(0, ((s.start - video.currentTime) / (video.playbackRate || 1)) * 1000) : 0;
+    showToast(settings[s.cat].color, "Auto skip cancelled", {
+      visibleMs: Math.max(leftMs, 1500), // up until the section starts (at least long enough to read)
+      remainingMs: leftMs,
+      totalMs: COUNTDOWN_SECONDS * 1000,
+    });
   }
 
   function updateCountdown(video, t) {
@@ -1258,8 +1269,7 @@
       const skip = el(
         "button",
         { className: "ytsb-skip ytsb-act", type: "button" },
-        el("div", { className: "ytsb-sfill" }), // timer fill: how far through the section
-        el("div", { className: "ytsb-sclip" }, el("div", { className: "ytsb-sfill" })), // its dark twin, for hover
+        el("div", { className: "ytsb-sclip" }, el("div", { className: "ytsb-sfill" })), // the timer fill's dark twin, for hover
         el("span"),
         icon("M5 18l10-6L5 6v12ZM17 6v12h2V6h-2Z") // ▶| like YouTube's skip-ad button
       );
@@ -1268,7 +1278,17 @@
         { className: "ytsb-dismiss ytsb-act", type: "button", "aria-label": "Dismiss" },
         icon("M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12Z")
       );
-      wrap = el("div", { className: "ytsb-skipwrap" }, el("div", { className: "ytsb-pill" }, el("div", { className: "ytsb-dwrap" }, close), skip));
+      wrap = el(
+        "div",
+        { className: "ytsb-skipwrap" },
+        el(
+          "div",
+          { className: "ytsb-pill" },
+          el("div", { className: "ytsb-sfill" }), // timer fill: how far through the section
+          el("div", { className: "ytsb-dwrap" }, close),
+          skip
+        )
+      );
       // Keep presses away from the player: a press there pauses, a hold plays at 2x.
       for (const type of ["mousedown", "mouseup", "pointerdown", "pointerup", "touchstart", "dblclick"]) {
         wrap.addEventListener(type, (e) => e.stopPropagation());
@@ -1428,8 +1448,28 @@
 
   // While the video is paused, a countdown's timer fill stops with it (and carries on on play).
   function toastFillPause(paused) {
-    const fill = player()?.querySelector(".ytsb-toast .ytsb-fill");
-    for (const a of fill?.getAnimations() ?? []) paused ? a.pause() : a.play();
+    const edge = player()?.querySelector(".ytsb-toast .ytsb-edge path");
+    for (const a of edge?.getAnimations() ?? []) paused ? a.pause() : a.play();
+  }
+
+  function edgeSvg() {
+    const NS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("class", "ytsb-edge");
+    svg.append(document.createElementNS(NS, "path"));
+    return svg;
+  }
+
+  // A rounded bubble's outline, inset by half the line so it sits on the edge, starting at the top
+  // centre and running clockwise.
+  function edgePath(w, h) {
+    const s = 0.75;
+    const r = h / 2 - s;
+    const [L, T, R, B] = [s, s, w - s, h - s];
+    return (
+      `M${w / 2} ${T}H${R - r}A${r} ${r} 0 0 1 ${R} ${T + r}A${r} ${r} 0 0 1 ${R - r} ${B}` +
+      `H${L + r}A${r} ${r} 0 0 1 ${L} ${B - r}A${r} ${r} 0 0 1 ${L + r} ${T}Z`
+    );
   }
 
   function closeIcon() {
@@ -1464,7 +1504,7 @@
         el(
           "div",
           { className: "ytp-speedmaster-user-edu ytp-speedmaster-has-icon" },
-          el("div", { className: "ytsb-fill" }),
+          edgeSvg(),
           // Dismiss (x), for the notices that have one: grows in at the left on hover, like the skip button's.
           el(
             "div",
@@ -1523,10 +1563,19 @@
     }
     toast.querySelector(".ytsb-dot").style.background = barColor(color);
     toast.querySelector(".ytsb-text").firstChild.data = text; // edit the text in place, no node swap under the mouse
-    const fill = toast.querySelector(".ytsb-fill");
-    fill.getAnimations().forEach((a) => a.cancel()); // with no bar, the fill stays empty
+    // Timer: a line tracing the bubble's edge clockwise from the top centre, closing the loop as the
+    // time runs out (the skip button has the fill, so the two read differently). Redrawn for the
+    // bubble's size each time, as the text can change its width.
+    const pill = toast.firstChild;
+    const edge = pill.querySelector(".ytsb-edge path");
+    edge.setAttribute("d", edgePath(pill.offsetWidth, pill.offsetHeight));
+    const len = edge.getTotalLength();
+    edge.style.strokeDasharray = `${len} ${len}`;
+    edge.getAnimations().forEach((a) => a.cancel());
+    edge.style.strokeDashoffset = len; // with no timer, no line
     if (bar) {
-      fill.animate([{ transform: `scaleX(${Math.max(0, 1 - remainingMs / totalMs)})` }, { transform: "scaleX(1)" }], {
+      const done = Math.min(1, Math.max(0, 1 - remainingMs / totalMs));
+      edge.animate([{ strokeDashoffset: len * (1 - done) }, { strokeDashoffset: 0 }], {
         duration: Math.max(0, remainingMs),
         fill: "forwards",
       });
@@ -1563,8 +1612,11 @@
   }
 
   function skipCountText() {
-    const n = Object.keys(settings).filter(skips).length;
-    return `${n} skipping`;
+    // Auto skips and skip buttons counted apart: a manual skip only skips when pressed.
+    const cats = Object.values(settings);
+    const auto = cats.filter((c) => c.skip).length;
+    const manual = cats.filter((c) => !c.skip && c.manual).length;
+    return [auto && `${auto} auto`, manual && `${manual} manual`].filter(Boolean).join(", ") || "Off";
   }
 
   // ---- Shared with the other zx YouTube scripts (number keys, watermark): their
@@ -1937,8 +1989,8 @@
     panel.style.width = size.w + "px";
     panel.style.height = size.h + "px";
     // Capped height means a scrollbar, which would otherwise eat into the rows and clip their right ends.
-    const list = panel.querySelector(":scope > .ytp-panel-menu");
-    if (list) size.w += list.offsetWidth - list.clientWidth;
+    const scroll = panel.querySelector(":scope > .ytsb-scroll");
+    if (scroll) size.w += scroll.offsetWidth - scroll.clientWidth;
     panel.style.width = size.w + "px";
     return size;
   }
@@ -2231,21 +2283,19 @@
           menuRow({ label: d.name, icon: marker(settings[k]), content: summary(settings[k]), popup: true, onclick: () => showPanel(menu, k) })
         );
       }
-      // Time saved, below a divider like the one between our rows and YouTube's: plain rows
-      // (aria-disabled, so YouTube gives them no hover), not settings.
+    } else if (view === "info") {
+      // Time saved first, then (below a divider like the one between our rows and YouTube's) the
+      // settings code and version. All plain rows (aria-disabled, so YouTube gives them no hover).
       const stats = loadStats();
       const statRow = (label, icon, s) => infoRow(label, icon, `${s.count} · ${duration(s.seconds)}`);
       list.append(
-        zxDivider(),
         statRow("Auto skipped", icon(), stats.auto),
         statRow("Manually skipped", skipButtonIcon(), stats.manual),
         statRow("Total time saved", timerIcon(), {
           count: stats.auto.count + stats.manual.count,
           seconds: stats.auto.seconds + stats.manual.seconds,
-        })
-      );
-    } else if (view === "info") {
-      list.append(
+        }),
+        zxDivider(),
         settingsCodeRow(menu),
         infoRow("Version", menuIcon("M11 7h2v2h-2Zm0 4h2v6h-2Zm1-9a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16Z"), VERSION)
       );
@@ -2299,7 +2349,9 @@
       );
     }
 
-    const panel = el("div", { className: "ytp-panel ytsb-panel" }, header, body);
+    // Rows go in a scroll box, so the list itself stays YouTube's full-width table (rows reach the
+    // panel's right edge) while a long page scrolls under the header.
+    const panel = el("div", { className: "ytp-panel ytsb-panel" }, header, body === list ? el("div", { className: "ytsb-scroll" }, list) : body);
     panel.addEventListener("click", (e) => e.stopPropagation());
     panel.classList.add(forward ? "ytp-panel-animate-forward" : "ytp-panel-animate-back"); // off-screen until the slide
     content.append(panel);
