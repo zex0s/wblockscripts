@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube SponsorBlock
 // @namespace    https://github.com/zex0s
-// @version      1.8.3
+// @version      1.8.4
 // @description  Skips sponsors and other segments using SponsorBlock data, automatically or with a skip button, colours them on the progress bar and shows a notice when it skips. Settings are in the player settings menu.
 // @match        https://www.youtube.com/*
 // @grant        none
@@ -18,7 +18,7 @@
   "use strict";
 
   const API = "https://sponsor.ajay.app/api/skipSegments/";
-  const VERSION = "1.8.3"; // keep in step with @version above (shown at the bottom of the menu)
+  const VERSION = "1.8.4"; // keep in step with @version above (shown at the bottom of the menu)
   const CATEGORIES = {
     // Defaults: sponsors skipped and shown; self-promo, endcards and previews
     // shown in the bar only; the rest off. Notices are on for all of them unless
@@ -234,8 +234,11 @@
       color: rgba(255, 255, 255, .7); cursor: text; outline: none; }
     .ytsb-code-input { background: transparent; border: none; padding: 0; margin: 0; text-align: right;
       box-shadow: inset 0 -1px rgba(255, 255, 255, .4); }
-    /* Settings descriptions wrap onto a few lines (YouTube's tooltips are single-line). */
+    /* Settings descriptions wrap onto a few lines (YouTube's tooltips are single-line), and only
+       fade in and out: YouTube's tooltip also slides (it animates its position and a transform). */
     .ytp-tooltip.ytsb-tip-wrap .ytp-tooltip-text { white-space: normal; }
+    .ytp-tooltip.ytsb-tip-wrap, .ytp-tooltip.ytsb-tip-wrap:not([aria-hidden="true"]) {
+      transform: none !important; transition: opacity .2s cubic-bezier(.05, 0, 0, 1) !important; }
     .ytsb-color { width: 28px; height: 18px; padding: 0; border: none; background: none; cursor: pointer; vertical-align: middle; }
     .ytsb-color::-webkit-color-swatch-wrapper { padding: 0; }
     .ytsb-color::-webkit-color-swatch { border: none; border-radius: 4px; }
