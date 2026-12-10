@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube SponsorBlock
 // @namespace    https://github.com/zex0s
-// @version      1.9.3
+// @version      1.9.4
 // @description  Skips sponsors and other segments using SponsorBlock data, automatically or with a skip button, colours them on the progress bar and shows a notice when it skips. Settings are in the player settings menu.
 // @match        https://www.youtube.com/*
 // @grant        none
@@ -18,7 +18,7 @@
   "use strict";
 
   const API = "https://sponsor.ajay.app/api/skipSegments/";
-  const VERSION = "1.9.3"; // keep in step with @version above (shown at the bottom of the menu)
+  const VERSION = "1.9.4"; // keep in step with @version above (shown at the bottom of the menu)
   const CATEGORIES = {
     // Defaults for a new user. skip: auto skip; manual: skip button; bar/graph: where the
     // colour shows; endCountdown: off, last5 or whole. Notices are on for all of them unless
@@ -180,8 +180,24 @@
     .ytsb-skipwrap.ytsb-nodismiss .ytsb-dwrap { width: 0 !important; }
     .ytsb-skipwrap.ytsb-nodismiss .ytsb-skip { padding-left: 18px !important; }
     .ytsb-skip svg { width: 24px; height: 24px; fill: currentColor; }
-    .ytsb-skip:hover, .ytsb-skip:focus-visible, .ytsb-dismiss:hover, .ytsb-dismiss:focus-visible {
-      background: rgba(255, 255, 255, .9); color: #0f0f0f; outline: none; }
+    /* Timer fill, as on the notices, across the skip part: the x growing in doesn't move it, and the
+       x's space (always behind the fill's edge) gets the same tint, so the fill runs on into it. No
+       corners of its own: the pill rounds both. */
+    .ytsb-skip { position: relative; isolation: isolate; }
+    .ytsb-dwrap { background: rgba(255, 255, 255, .08); }
+    /* Three layers in the skip part: the light fill; the hover's white rounded shape over it (so
+       outside the shape's corners the light fill carries on); a dark fill clipped to that shape. */
+    .ytsb-sfill { position: absolute; inset: 0; z-index: -3; background: rgba(255, 255, 255, .08);
+      transform-origin: left; transform: scaleX(0); pointer-events: none; }
+    .ytsb-skip::before { content: ""; position: absolute; inset: 0; z-index: -2; border-radius: 20px;
+      background: transparent; transition: background-color .1s; pointer-events: none; }
+    .ytsb-sclip { position: absolute; inset: 0; z-index: -1; border-radius: 20px; overflow: hidden;
+      opacity: 0; transition: opacity .1s; pointer-events: none; }
+    .ytsb-sclip .ytsb-sfill { z-index: auto; background: rgba(0, 0, 0, .08); }
+    .ytsb-skip:hover::before, .ytsb-skip:focus-visible::before { background: rgba(255, 255, 255, .9); }
+    .ytsb-skip:hover .ytsb-sclip, .ytsb-skip:focus-visible .ytsb-sclip { opacity: 1; }
+    .ytsb-skip:hover, .ytsb-skip:focus-visible { color: #0f0f0f; outline: none; }
+    .ytsb-dismiss:hover, .ytsb-dismiss:focus-visible { background: rgba(255, 255, 255, .9); color: #0f0f0f; outline: none; }
     /* Both texts are our own spans in one grid cell (so the width never changes and YouTube's label styles
        can't touch their animation); on hover the countdown rolls up and out, Cancel rolls in. */
     :is(.ytsb-toast, .ytsb-videolabel) .ytsb-labels { display: grid; overflow: hidden; }
@@ -933,6 +949,10 @@
   const LENGTH_NOTICES = { off: "Off", s0: "Any length", s15: "Over 15 seconds", s30: "Over 30 seconds", s60: "Over 1 minute", s120: "Over 2 minutes", s300: "Over 5 minutes" };
   let lengthNotice = LENGTH_NOTICES[localStorage.getItem(LENGTH_STORE)] ? localStorage.getItem(LENGTH_STORE) : "s30";
   const END_COUNTDOWNS = { off: "Off", last5: "Last 5 seconds", whole: "Whole section" };
+  // Countdown to end is retired: the skip button's timer fill shows the same thing. Its notice and
+  // menu row are hidden; the setting stays stored and in the settings code (so codes carry over
+  // between versions), with no effect. Set to true to bring it all back.
+  const END_COUNTDOWN_SHOWN = false;
 
   // 75 -> "1:15", 3725 -> "1:02:05"
   const clock = (sec) => {
@@ -990,7 +1010,7 @@
       run: () => skipTo(s, chainEnd(s, (o) => o === s || isSkippable(o)), "manual"),
     };
     const left = (s.end - t) / video.playbackRate; // real seconds
-    const mode = c.endCountdown || "off";
+    const mode = END_COUNTDOWN_SHOWN ? c.endCountdown || "off" : "off";
     if (mode === "whole" || (mode === "last5" && left <= COUNTDOWN_SECONDS)) {
       if (endsInDismissed === s) return; // dismissed (x) for this pass through the section
       const text = `${name} ends in ${clock(Math.ceil(left))}`;
@@ -1124,7 +1144,8 @@
 
   // With a dismissed button back for a moment with the controls: if no notice is up for the
   // section (no countdown to end showing all the way), a countdown to its end comes with it,
-  // without the timer bar (it lasts as long as the controls do). Clicking it skips.
+  // its timer fill showing how far through the section it is (it lasts as long as the controls
+  // do). Clicking it skips.
   // Each dismissed thing (the button, the whole-section countdown) comes back on its own:
   // "off" | "armed" (controls hid after its dismiss) | "on" (and came back).
   let peekBtn = "off";
@@ -1134,6 +1155,7 @@
   let peekText = "";
   function peekNotice(p, seg, t, rate) {
     const showing = !!p.querySelector(".ytsb-toast.ytsb-show");
+    if (!END_COUNTDOWN_SHOWN) seg = null; // a countdown to end too: hidden with it
     if (!seg) {
       if (toastKind === "peek") hideToast();
       return;
@@ -1144,12 +1166,44 @@
     const text = `${name} ends in ${clock(Math.ceil((seg.end - t) / rate))}`;
     if (toastKind === "peek" && showing && peekText === text) return;
     peekText = text;
+    const left = (seg.end - t) / rate;
     showToast(settings[seg.cat].color, text, {
       visibleMs: 2 ** 31 - 1, // until the controls hide
-      bar: false,
+      remainingMs: left * 1000, // the timer fill: how far through the section, like the whole-section countdown
+      totalMs: ((seg.end - seg.start) / rate) * 1000,
       action: { label: `Skip ${name}`, run: () => skipTo(seg, chainEnd(seg, isSkippable), "manual") },
       kind: "peek",
     });
+    if (mainVideo()?.paused) toastFillPause(true);
+  }
+
+  // The skip button's timer fill sweeps across it as the section plays, like a notice's, and
+  // stops while paused. Re-timed only when it drifts (a seek, a speed change), so it runs smoothly.
+  function syncSkipFill(wrap, seg, t) {
+    const video = mainVideo();
+    const fills = [...wrap.querySelectorAll(".ytsb-sfill")]; // the light one and its dark twin, in step
+    if (!video || !fills.length) return;
+    const len = seg.end - seg.start;
+    const at = Math.min(1, Math.max(0, (t - seg.start) / len));
+    const a = fills[0].getAnimations()[0];
+    const now = a ? a._from + (1 - a._from) * (a.effect.getComputedTiming().progress ?? 1) : -1; // fill shown now
+    const rate = video.playbackRate || 1;
+    if (!a || a._seg !== seg || Math.abs(now - at) > 0.01 || a._rate !== rate) {
+      for (const f of fills) {
+        f.getAnimations().forEach((x) => x.cancel());
+        const n = f.animate([{ transform: `scaleX(${at})` }, { transform: "scaleX(1)" }], {
+          duration: Math.max(0, ((seg.end - t) / rate) * 1000),
+          fill: "forwards",
+        });
+        Object.assign(n, { _seg: seg, _rate: rate, _from: at });
+      }
+    }
+    for (const f of fills) {
+      for (const x of f.getAnimations()) {
+        if (video.paused && x.playState === "running") x.pause();
+        else if (!video.paused && x.playState === "paused") x.play();
+      }
+    }
   }
 
   function updateSkipButton(t) {
@@ -1188,6 +1242,7 @@
     // Back only for the controls after a dismiss: no x this time (it goes with the controls anyway).
     wrap?.classList.toggle("ytsb-nodismiss", !!seg && dismissed.has(seg));
     if (seg && seg === buttonSeg && wrap?._skipHover) skipTip(wrap, t);
+    if (seg && seg === buttonSeg && wrap) syncSkipFill(wrap, seg, t);
     if (seg === buttonSeg && (wrap || !seg)) return;
     buttonSeg = seg;
     if (!wrap) {
@@ -1200,7 +1255,14 @@
         svg.append(path);
         return svg;
       };
-      const skip = el("button", { className: "ytsb-skip ytsb-act", type: "button" }, el("span"), icon("M5 18l10-6L5 6v12ZM17 6v12h2V6h-2Z")); // ▶| like YouTube's skip-ad button
+      const skip = el(
+        "button",
+        { className: "ytsb-skip ytsb-act", type: "button" },
+        el("div", { className: "ytsb-sfill" }), // timer fill: how far through the section
+        el("div", { className: "ytsb-sclip" }, el("div", { className: "ytsb-sfill" })), // its dark twin, for hover
+        el("span"),
+        icon("M5 18l10-6L5 6v12ZM17 6v12h2V6h-2Z") // ▶| like YouTube's skip-ad button
+      );
       const close = el(
         "button",
         { className: "ytsb-dismiss ytsb-act", type: "button", "aria-label": "Dismiss" },
@@ -1245,6 +1307,7 @@
     }
     if (seg) {
       wrap.querySelector(".ytsb-skip > span").textContent = `Skip ${CATEGORIES[seg.cat].name}`;
+      syncSkipFill(wrap, seg, t);
       if (wrap._skipHover) skipTip(wrap, t, true); // another section's button took over: re-placed
     } else hideTooltip();
     wrap.classList.toggle("ytsb-show", !!seg);
@@ -2222,12 +2285,16 @@
       list.append(
         menuRow({ label: "Skip", content: SKIP_MODES[skipMode(c)], popup: true, onclick: () => showPanel(menu, "skip:" + view) }),
         menuRow({ label: "Show", content: SHOW_MODES[showMode(c)], popup: true, onclick: () => showPanel(menu, "show:" + view) }),
-        menuRow({
-          label: "Countdown to end",
-          content: END_COUNTDOWNS[c.endCountdown || "off"],
-          popup: true,
-          onclick: () => showPanel(menu, "end:" + view),
-        }),
+        ...(END_COUNTDOWN_SHOWN
+          ? [
+              menuRow({
+                label: "Countdown to end",
+                content: END_COUNTDOWNS[c.endCountdown || "off"],
+                popup: true,
+                onclick: () => showPanel(menu, "end:" + view),
+              }),
+            ]
+          : []),
         menuRow({ label: "Colour", content: picker, onclick: () => picker.click() })
       );
     }
@@ -2336,7 +2403,8 @@
     flashVideoLabel();
     toastFillPause(false);
   });
-  onVideo("pause", () => toastKind === "section" && toastFillPause(true)); // the countdown to end stays, stopped
+  // The countdown to end stays, stopped.
+  onVideo("pause", () => (toastKind === "section" || toastKind === "peek") && toastFillPause(true));
   onVideo("timeupdate", () => {
     // Also picks up the video when this script started after it loaded:
     // wBlock (Safari) injects scripts asynchronously, so "document-start" can
