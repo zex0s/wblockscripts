@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube SponsorBlock
 // @namespace    https://github.com/zex0s
-// @version      1.8.8
+// @version      1.8.9
 // @description  Skips sponsors and other segments using SponsorBlock data, automatically or with a skip button, colours them on the progress bar and shows a notice when it skips. Settings are in the player settings menu.
 // @match        https://www.youtube.com/*
 // @grant        none
@@ -18,7 +18,7 @@
   "use strict";
 
   const API = "https://sponsor.ajay.app/api/skipSegments/";
-  const VERSION = "1.8.8"; // keep in step with @version above (shown at the bottom of the menu)
+  const VERSION = "1.8.9"; // keep in step with @version above (shown at the bottom of the menu)
   const CATEGORIES = {
     // Defaults for a new user. skip: auto skip; manual: skip button; bar/graph: where the
     // colour shows; endCountdown: off, last5 or whole. Notices are on for all of them unless
@@ -156,7 +156,8 @@
     /* One pill. On hover it grows to the left, revealing a round dismiss (x) inside it, so the player stays clean.
        The wrapper's transparent left padding is where the x will be: pointing there grows the pill too, so the x
        can be reached directly, without passing over the skip text first. */
-    .ytsb-skipwrap { position: absolute; right: 12px; bottom: 80px; z-index: 71; display: flex; justify-content: flex-end;
+    /* --ytsb-wm: room taken by the channel watermark, when it shows there (set from the script). */
+    .ytsb-skipwrap { position: absolute; right: max(12px, var(--ytsb-wm, 0px)); bottom: 80px; z-index: 71; display: flex; justify-content: flex-end;
       padding-left: 44px; opacity: 0; pointer-events: none; transition: opacity .2s, bottom .25s; }
     .ytsb-skipwrap.ytsb-show { opacity: 1; pointer-events: auto; }
     .ytsb-pill { display: flex; align-items: center; height: 40px; border-radius: 20px; overflow: hidden;
@@ -179,19 +180,19 @@
       background: rgba(255, 255, 255, .9); color: #0f0f0f; outline: none; }
     /* Both texts are our own spans in one grid cell (so the width never changes and YouTube's label styles
        can't touch their animation); on hover the countdown rolls up and out, Cancel rolls in. */
-    .ytsb-toast .ytsb-labels { display: grid; overflow: hidden; }
-    .ytsb-toast .ytsb-labels > span { grid-area: 1 / 1; white-space: nowrap; transition: transform .25s ease, opacity .25s ease, color .25s; }
-    .ytsb-toast .ytsb-cancel { transform: translateY(100%); opacity: 0; }
-    .ytsb-toast .ytp-speedmaster-user-edu { transition: background-color .25s; }
+    :is(.ytsb-toast, .ytsb-videolabel) .ytsb-labels { display: grid; overflow: hidden; }
+    :is(.ytsb-toast, .ytsb-videolabel) .ytsb-labels > span { grid-area: 1 / 1; white-space: nowrap; transition: transform .25s ease, opacity .25s ease, color .25s; }
+    :is(.ytsb-toast, .ytsb-videolabel) .ytsb-cancel { transform: translateY(100%); opacity: 0; }
+    :is(.ytsb-toast, .ytsb-videolabel) .ytp-speedmaster-user-edu { transition: background-color .25s; }
     .ytsb-toast .ytp-speedmaster-icon { transition: color .25s; }
     /* A notice with an action (cancel auto skip, undo skip, skip this section) is a button: hover fades it
        light like the skip button and rolls in the action. Hover is the ytsb-hover class, set from pointer
        enter/leave: Safari drops CSS :hover for a moment each time the text under a still mouse changes. */
     .ytsb-toast.ytsb-show.ytsb-clickable .ytp-speedmaster-user-edu { pointer-events: auto; cursor: pointer; }
-    .ytsb-toast.ytsb-clickable .ytp-speedmaster-user-edu.ytsb-hover { background: rgba(255, 255, 255, .9); }
-    .ytsb-toast.ytsb-clickable .ytp-speedmaster-user-edu.ytsb-hover * { color: #0f0f0f; }
-    .ytsb-toast.ytsb-clickable .ytsb-hover .ytsb-labels > .ytsb-text { transform: translateY(-100%); opacity: 0; }
-    .ytsb-toast.ytsb-clickable .ytsb-hover .ytsb-labels > .ytsb-cancel { transform: none; opacity: 1; }
+    :is(.ytsb-toast.ytsb-clickable, .ytsb-videolabel) .ytp-speedmaster-user-edu.ytsb-hover { background: rgba(255, 255, 255, .9); }
+    :is(.ytsb-toast.ytsb-clickable, .ytsb-videolabel) .ytp-speedmaster-user-edu.ytsb-hover * { color: #0f0f0f; }
+    :is(.ytsb-toast.ytsb-clickable, .ytsb-videolabel) .ytsb-hover .ytsb-labels > .ytsb-text { transform: translateY(-100%); opacity: 0; }
+    :is(.ytsb-toast.ytsb-clickable, .ytsb-videolabel) .ytsb-hover .ytsb-labels > .ytsb-cancel { transform: none; opacity: 1; }
     .ytsb-fill { position: absolute; inset: 0; z-index: -1; background: rgba(255, 255, 255, .08);
       transform-origin: left; transform: scaleX(0); }
     .ytsb-toast[data-pos^=top] { top: 0; }
@@ -200,6 +201,7 @@
     .ytsb-has-skip:not(.ytp-autohide) .ytsb-toast[data-pos=bottom-right] { bottom: 128px; }
     .ytsb-toast[data-pos$=left] { left: 20px; }
     .ytsb-toast[data-pos$=right] { right: 20px; }
+    .ytsb-toast[data-pos=bottom-right] { right: max(20px, var(--ytsb-wm, 0px)); }
     .ytsb-toast[data-pos$=middle] { left: 50%; transform: translateX(-50%); }
     .ytsb-toast .ytsb-dot { margin-right: 8px; }
     /* Whole-video label (e.g. Exclusive access): bottom left, notice style, only while the controls show. */
@@ -212,8 +214,15 @@
     .ytsb-holding .ytsb-videolabel, .ytsb-holding .ytsb-videolabel.ytsb-flash { opacity: 0; }
     /* Switched off in the menu: fades out (and back in) straight away. */
     .ytsb-label-off .ytsb-videolabel, .ytsb-label-off .ytsb-videolabel.ytsb-flash { opacity: 0; }
-    .ytsb-videolabel .ytp-speedmaster-user-edu { position: relative; align-items: center;
+    /* Dismissed (hover rolls in "Dismiss", a click hides it): gone for this video, back when the
+       menu switch is turned off and on again. */
+    .ytsb-videolabel.ytsb-dismissed { opacity: 0 !important; }
+    .ytsb-videolabel .ytp-speedmaster-user-edu { position: relative; align-items: center; pointer-events: auto; cursor: pointer;
       box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14); }
+    /* Clickable only while it shows. */
+    :is(.ytp-autohide, .ad-showing, .ytsb-holding, .ytsb-label-off) .ytsb-videolabel:not(.ytsb-flash) .ytp-speedmaster-user-edu,
+    :is(.ad-showing, .ytsb-holding, .ytsb-label-off) .ytsb-videolabel .ytp-speedmaster-user-edu,
+    .ytsb-videolabel.ytsb-dismissed .ytp-speedmaster-user-edu { pointer-events: none; }
     .ytsb-has-label:not(.ytp-autohide) .ytsb-toast[data-pos=bottom-left] { bottom: 128px; }
     /* Segment name as a badge on the thumbnail's top-left corner in YouTube's seek bar hover preview. */
     .ytsb-hoverlabel { position: absolute; left: 6px; top: 6px; display: inline-flex; align-items: center; gap: 6px;
@@ -267,6 +276,7 @@
   // Whether to show that label at all (a menu switch, on by default).
   const VIDEO_LABEL_STORE = "ytsb-video-label";
   let videoLabelOn = localStorage.getItem(VIDEO_LABEL_STORE) !== "false";
+  let labelDismissed = null; // the video whose label was dismissed (until the menu switch is toggled)
 
   // Bottom left of the player, in the notice style, shown with the player's
   // controls (fades out with them). A whole-video sponsor or self-promotion
@@ -280,7 +290,7 @@
         (CATEGORIES[videoLabel.cat] && {
           name: videoLabel.cat === "sponsor" ? "Sponsored video" : `${CATEGORIES[videoLabel.cat].name} video`,
         }));
-    p.classList.toggle("ytsb-has-label", !!info && videoLabelOn); // lets a bottom-left notice move up out of its way
+    p.classList.toggle("ytsb-has-label", !!info && videoLabelOn && labelDismissed !== videoId); // lets a bottom-left notice move up out of its way
     p.classList.toggle("ytsb-label-off", !videoLabelOn);
     let box = p.querySelector(".ytsb-videolabel");
     if (!info) {
@@ -288,14 +298,37 @@
       return;
     }
     if (!box) {
+      // Like a notice with an action: hover rolls the name out and "Dismiss" in.
       box = el(
         "div",
         { className: "ytsb-videolabel" },
-        el("div", { className: "ytp-speedmaster-user-edu" }, el("div", { className: "ytp-speedmaster-label" }))
+        el(
+          "div",
+          { className: "ytp-speedmaster-user-edu ytsb-act" },
+          el(
+            "div",
+            { className: "ytp-speedmaster-label ytsb-labels" },
+            el("span", { className: "ytsb-text" }, ""),
+            el("span", { className: "ytsb-cancel" }, "Dismiss")
+          )
+        )
       );
+      const pill = box.firstChild;
+      pill._ytsbActivate = () => {
+        labelDismissed = videoId;
+        pill.classList.remove("ytsb-hover");
+        showVideoLabel();
+      };
+      pill.addEventListener("pointerenter", () => pill.classList.add("ytsb-hover"));
+      pill.addEventListener("pointerleave", () => pill.classList.remove("ytsb-hover"));
+      // Keep presses away from the player: a press there pauses, a hold plays at 2x.
+      for (const type of ["mousedown", "mouseup", "pointerdown", "pointerup", "touchstart", "dblclick"]) {
+        pill.addEventListener(type, (e) => e.stopPropagation());
+      }
       p.append(box);
     }
-    box.querySelector(".ytp-speedmaster-label").textContent = info.name;
+    box.querySelector(".ytsb-text").textContent = info.name;
+    box.classList.toggle("ytsb-dismissed", labelDismissed === videoId);
     flashVideoLabel(); // the label can arrive after playback started
   }
 
@@ -322,7 +355,7 @@
     (e) => {
       const t = e.target;
       if (e.button !== 0 || !(t instanceof Element) || !t.closest("#movie_player")) return;
-      if (t.closest(".ytp-chrome-bottom, .ytp-chrome-top, .ytp-popup, .ytsb-skipwrap, .ytsb-toast")) return; // controls, not the video
+      if (t.closest(".ytp-chrome-bottom, .ytp-chrome-top, .ytp-popup, .ytsb-skipwrap, .ytsb-toast, .ytsb-videolabel")) return; // controls, not the video
       clearTimeout(holdTimer);
       holdTimer = setTimeout(() => player()?.classList.add("ytsb-holding"), 300);
     },
@@ -1045,9 +1078,19 @@
     return end;
   }
 
+  // The channel watermark sits in the bottom-right corner, at the skip button's height (moving
+  // up and down with the controls like it does): while it shows, the button and a bottom-right
+  // notice keep to its left.
+  function fitWatermark(p) {
+    const w = p.querySelector(".iv-branding .branding-img-container");
+    const room = w?.offsetWidth ? Math.ceil(p.getBoundingClientRect().right - w.getBoundingClientRect().left) + 12 + "px" : "";
+    if (p.style.getPropertyValue("--ytsb-wm") !== room) p.style.setProperty("--ytsb-wm", room);
+  }
+
   function updateSkipButton(t) {
     const p = player();
     if (!p) return;
+    fitWatermark(p);
     // One button even where segments overlap: the one the bar shows on top (and the
     // section notice names), so a sponsor made manual by landing in it beats self-promotion.
     const here = buttonsAt(t);
@@ -1990,6 +2033,7 @@
             videoLabelOn = !videoLabelOn;
             localStorage.setItem(VIDEO_LABEL_STORE, String(videoLabelOn));
             r.setAttribute("aria-checked", String(videoLabelOn));
+            labelDismissed = null; // a dismissed tag comes back with the switch
             showVideoLabel(); // fades the tag on this video in or out right away
           },
         }),
