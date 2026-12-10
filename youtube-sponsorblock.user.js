@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube SponsorBlock
 // @namespace    https://github.com/zex0s
-// @version      1.8.5
+// @version      1.8.6
 // @description  Skips sponsors and other segments using SponsorBlock data, automatically or with a skip button, colours them on the progress bar and shows a notice when it skips. Settings are in the player settings menu.
 // @match        https://www.youtube.com/*
 // @grant        none
@@ -18,18 +18,18 @@
   "use strict";
 
   const API = "https://sponsor.ajay.app/api/skipSegments/";
-  const VERSION = "1.8.5"; // keep in step with @version above (shown at the bottom of the menu)
+  const VERSION = "1.8.6"; // keep in step with @version above (shown at the bottom of the menu)
   const CATEGORIES = {
     // Defaults for a new user. skip: auto skip; manual: skip button; bar/graph: where the
     // colour shows; endCountdown: off, last5 or whole. Notices are on for all of them unless
     // Notification position is Off.
     sponsor: { name: "Sponsor", color: "#00d400", skip: true, manual: false, bar: true, graph: true, endCountdown: "whole" },
     selfpromo: { name: "Self-promotion", color: "#ffff00", skip: false, manual: true, bar: true, graph: true, endCountdown: "last5" },
-    interaction: { name: "Interaction reminder", color: "#cc00ff", skip: false, manual: true, bar: true, graph: false, endCountdown: "last5" },
+    interaction: { name: "Interaction reminder", color: "#cc00ff", skip: false, manual: true, bar: true, graph: false, endCountdown: "whole" },
     intro: { name: "Intro", color: "#00ffff", skip: false, manual: true, bar: true, graph: false, endCountdown: "off" },
     outro: { name: "Endcards/credits", color: "#0202ed", skip: false, manual: false, bar: true, graph: false, endCountdown: "last5" },
     preview: { name: "Preview/recap", color: "#008fd6", skip: false, manual: true, bar: true, graph: false, endCountdown: "last5" },
-    hook: { name: "Hook/greetings", color: "#395699", skip: false, manual: true, bar: false, graph: false, endCountdown: "last5" },
+    hook: { name: "Hook/greetings", color: "#395699", skip: false, manual: true, bar: false, graph: false, endCountdown: "off" },
     filler: { name: "Filler tangent", color: "#7300ff", skip: false, manual: false, bar: false, graph: false, endCountdown: "off" },
     music_offtopic: { name: "Non-music section", color: "#ff9900", skip: false, manual: false, bar: false, graph: false, endCountdown: "off" },
   };
@@ -713,10 +713,18 @@
   // APPEND ONLY, so older versions can read codes from newer ones: anything added later (a
   // setting, a category, a per-category field) goes after everything above, and option lists
   // only grow at their end. An older version reads what it knows, ignores the rest, and leaves a
-  // setting as it is when the code uses an option it doesn't have. (A newer version reading an
-  // older, shorter code should likewise keep its newer settings as they are.)
+  // setting as it is when the code uses an option it doesn't have.
+  //
+  // Adding settings: put them in a new group at the end of both functions below, where marked.
+  // A group starts with a 1 bit, so a newer version reading an older, shorter code finds only
+  // the end or the 0 bits that pad out the last character, and leaves the group's settings as
+  // they are. A new category is a group of its own there too, never part of the category loop
+  // (its bits would land ahead of groups added before it). Field widths never change: an option
+  // list that outgrows its bits gets a new field in a new group.
   const CODE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
   const CODE_FORMAT = 1; // stays 1: the layout only ever grows
+  // The categories in the code, in code order: fixed, whatever order the menu shows them in.
+  const CODE_CATEGORIES = ["sponsor", "selfpromo", "interaction", "intro", "outro", "preview", "hook", "filler", "music_offtopic"];
   const codeCheck = (chars) =>
     CODE_ALPHABET[[...chars].reduce((sum, ch, i) => sum + CODE_ALPHABET.indexOf(ch) * ((i % 7) + 1), 0) % 32];
 
@@ -735,8 +743,9 @@
     put(Math.round(barStrength * 20), 5);
     put(Math.round(graphStrength * 20), 5);
     put(Math.round((noticeSeconds - 1) * 2), 5);
-    for (const [k, d] of Object.entries(CATEGORIES)) {
+    for (const k of CODE_CATEGORIES) {
       const c = settings[k];
+      const d = CATEGORIES[k];
       put(index(SKIP_MODES, skipMode(c)), 2);
       put(c.bar ? 1 : 0, 1);
       put(c.graph ? 1 : 0, 1);
@@ -745,6 +754,7 @@
       put(custom ? 1 : 0, 1);
       if (custom) put(parseInt(c.color.slice(1), 16), 24);
     }
+    // New groups go here, in order, each starting with put(1, 1).
     while (bits.length % 5) bits.push(0);
     let out = "";
     for (let i = 0; i < bits.length; i += 5) out += CODE_ALPHABET[bits.slice(i, i + 5).reduce((a, b) => a * 2 + b, 0)];
@@ -773,6 +783,8 @@
     // An option this version doesn't have (added in a newer one): keep the current setting.
     const pick = (obj, i, current) => Object.keys(obj)[i] ?? current;
     const within = (v, max, current) => (v <= max ? v : current);
+    // Whether the code has the next group (its 1 bit), or ends before it: an older code.
+    const more = () => at < bits.length && get(1) === 1;
     try {
       if (get(4) !== CODE_FORMAT) return false;
       const next = {
@@ -786,8 +798,9 @@
         noticeSeconds: within(get(5) / 2 + 1, 10, noticeSeconds),
         cats: {},
       };
-      for (const [k, d] of Object.entries(CATEGORIES)) {
+      for (const k of CODE_CATEGORIES) {
         const c = settings[k];
+        const d = CATEGORIES[k];
         const mode = pick(SKIP_MODES, get(2), skipMode(c));
         const bar = get(1) === 1;
         const graph = get(1) === 1;
@@ -795,7 +808,9 @@
         const color = get(1) ? "#" + get(24).toString(16).padStart(6, "0") : d.color;
         next.cats[k] = { skip: mode === "auto", manual: mode === "manual", bar, graph, endCountdown, color };
       }
-      // Anything after this was added by a newer version: ignored here.
+      // New groups go here, in the same order, each read only if there:
+      //   if (more()) next.someSetting = pick(SOME_OPTIONS, get(2), someSetting);
+      // Groups after the last one this version knows (from a newer version) are ignored.
       ({ position, barMode, countdown, lengthNotice, videoLabelOn, barStrength, graphStrength, noticeSeconds } = next);
       localStorage.setItem(POSITION_STORE, position);
       localStorage.setItem(BAR_STORE, barMode);
