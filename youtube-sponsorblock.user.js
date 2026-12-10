@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube SponsorBlock
 // @namespace    https://github.com/zex0s
-// @version      1.9.6
+// @version      1.9.7
 // @description  Skips sponsors and other segments using SponsorBlock data, automatically or with a skip button, colours them on the progress bar and shows a notice when it skips. Settings are in the player settings menu.
 // @match        https://www.youtube.com/*
 // @grant        none
@@ -18,7 +18,7 @@
   "use strict";
 
   const API = "https://sponsor.ajay.app/api/skipSegments/";
-  const VERSION = "1.9.6"; // keep in step with @version above (shown at the bottom of the menu)
+  const VERSION = "1.9.7"; // keep in step with @version above (shown at the bottom of the menu)
   const CATEGORIES = {
     // Defaults for a new user. skip: auto skip; manual: skip button; bar/graph: where the
     // colour shows; endCountdown: off, last5 or whole. Notices are on for all of them unless
@@ -558,6 +558,7 @@
     const mapRect = map.getBoundingClientRect();
     if (!mapRect.width) return; // not laid out yet (shown on hover): try again then, so don't mark it done
     map._ytsbKey = heatKey(map);
+    map._ytsbDrew = false;
     if (barMode === "off" || inAd() || !(video.duration > 0)) return;
     const shown = segments.filter((s) => settings[s.cat]?.graph).sort((a, b) => -onTop(a, b)); // topmost drawn last
     for (const chapter of map.querySelectorAll(".ytp-heat-map-chapter")) {
@@ -644,6 +645,7 @@
       }
       if (group.childNodes.length > 1) {
         svg.append(group);
+        map._ytsbDrew = true;
         for (const n of svg.querySelectorAll(NATIVE_HEAT)) {
           if (n.closest(".ytsb-heat")) continue;
           n.setAttribute("mask", `url(#${nativeId})`);
@@ -658,7 +660,10 @@
     const map = document.querySelector("#movie_player .ytp-heat-map-container");
     const video = mainVideo();
     if (!map || !video) return;
-    if (heatKey(map) !== map._ytsbKey) drawHeatMap(video);
+    // Also when YouTube rebuilt the graph with the same shape (as Safari's player does when it shows
+    // it again): our colouring went with the old one.
+    const lost = map._ytsbDrew && !map.querySelector(".ytsb-heat");
+    if (lost || heatKey(map) !== map._ytsbKey) drawHeatMap(video);
   }
 
   // Re-clip whenever YouTube moves its red bar (playback, drag, click-to-seek).
@@ -766,11 +771,15 @@
       if (text !== countdownText) {
         countdownText = text;
         showToast(settings[next.cat].color, text, {
+          // Up for as long as the countdown runs, paused or not: it goes when the skip happens or
+          // playback moves out of its 5 seconds. While paused its line stops with it.
+          visibleMs: 2 ** 31 - 1,
           remainingMs: ((next.start - t) / video.playbackRate) * 1000,
           totalMs: COUNTDOWN_SECONDS * 1000,
           action: { label: "Cancel auto skip", run: cancelCountdown },
           kind: "countdown",
         });
+        if (video.paused) toastFillPause(true); // e.g. seeked to just before a skip while paused: frozen there
       }
     } else if (countdownText) {
       countdownText = ""; // seeked away or turned off: drop the countdown
@@ -1567,7 +1576,8 @@
     // Any other notice replaces a running countdown; otherwise the next tick, seeing the countdown
     // gone, would hide this notice (e.g. the skip button jumping past a counted-down segment).
     if (kind !== "countdown") countdownText = "";
-    if (kind !== "section" && kind !== "peek") noticeBusyUntil = Date.now() + visibleMs;
+    // (Section notices already wait for a countdown, which now stays up for as long as it runs.)
+    if (kind !== "section" && kind !== "peek" && kind !== "countdown") noticeBusyUntil = Date.now() + visibleMs;
     if (!action) toast.firstChild.classList.remove("ytsb-hover"); // no pointerleave comes if it stops being clickable under a still mouse
     if (toast.dataset.pos !== position) {
       // Moving corners: hide instantly at the old spot, then fade in at the new one.
@@ -2472,7 +2482,7 @@
     toastFillPause(false);
   });
   // The countdown to end stays, stopped.
-  onVideo("pause", () => (toastKind === "section" || toastKind === "peek") && toastFillPause(true));
+  onVideo("pause", () => ["section", "peek", "countdown"].includes(toastKind) && toastFillPause(true));
   onVideo("timeupdate", () => {
     // Also picks up the video when this script started after it loaded:
     // wBlock (Safari) injects scripts asynchronously, so "document-start" can
