@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube SponsorBlock
 // @namespace    https://github.com/zex0s
-// @version      1.7.1
+// @version      1.7.2
 // @description  Skips sponsors and other segments using SponsorBlock data, automatically or with a skip button, colours them on the progress bar and shows a notice when it skips. Settings are in the player settings menu.
 // @match        https://www.youtube.com/*
 // @grant        none
@@ -454,8 +454,34 @@
         const id = "ytsb-heat-" + ++heatId;
         const color = settings[s.cat].color;
         const x = ((start - ch.start) / ch.width) * 1000;
+        const w = ((end - start) / ch.width) * 1000;
+        // Soft ends (about 10px) where the colour really ends. Not where it runs on into
+        // another graph colour (touching or overlapping), nor at a chapter split.
+        const fade = (10 / r.width) * 1000;
+        const others = shown.filter((o) => o !== s);
+        const fadeLeft =
+          start === (s.start / video.duration) * 100 && !others.some((o) => o.start < s.start && o.end >= s.start - 0.05)
+            ? Math.min(fade, w / 2)
+            : 0;
+        const fadeRight =
+          end === (s.end / video.duration) * 100 && !others.some((o) => o.end > s.end && o.start <= s.end + 0.05)
+            ? Math.min(fade, w / 2)
+            : 0;
+        const stop = (offset, opacity) => svgEl("stop", { offset, "stop-color": "white", "stop-opacity": opacity });
         defs.append(
-          svgEl("clipPath", { id: id + "-clip" }, svgEl("rect", { x, y: -10, width: ((end - start) / ch.width) * 1000, height: 120 })),
+          svgEl(
+            "linearGradient",
+            { id: id + "-ends", gradientUnits: "userSpaceOnUse", x1: x, x2: x + w, y1: 0, y2: 0 },
+            stop(0, fadeLeft ? 0 : 1),
+            stop(fadeLeft / w, 1),
+            stop(1 - fadeRight / w, 1),
+            stop(1, fadeRight ? 0 : 1)
+          ),
+          svgEl(
+            "mask",
+            { id: id + "-mask", maskUnits: "userSpaceOnUse", x: -10, y: -10, width: 1020, height: 120 },
+            svgEl("rect", { x, y: -10, width: w, height: 120, fill: `url(#${id}-ends)` })
+          ),
           svgEl(
             "linearGradient",
             { id: id + "-fill", x1: 0, x2: 0, y1: 0, y2: 1 },
@@ -470,7 +496,7 @@
             stroke: line ? color : "none",
             "stroke-opacity": Math.min(1, graphStrength + 0.3), // the line stays a step stronger than the fill (full from 70%)
             "stroke-width": "2px",
-            "clip-path": `url(#${id}-clip)`,
+            mask: `url(#${id}-mask)`,
           })
         );
       }
@@ -1017,18 +1043,28 @@
     return svg;
   }
 
-  // A "most replayed" style graph: a filled curve on a base line.
-  function graphIcon() {
-    const svg = document.createElementNS(SVG_NS, "svg");
-    svg.setAttribute("fill", "none");
-    svg.setAttribute("width", "24");
-    svg.setAttribute("height", "24");
-    svg.setAttribute("viewBox", "0 0 24 24");
-    const path = document.createElementNS(SVG_NS, "path");
-    path.setAttribute("d", "M2 19h20v2H2ZM2 17c3 0 4-9 7-9s3 5 6 5 3-6 7-6v10H2Z");
-    path.setAttribute("fill", "white");
-    svg.append(path);
-    return svg;
+  // Colour strength: a bar or a "most replayed" graph, filled faint to solid.
+  const STRENGTH_SHAPES = {
+    bar: "M5 9h14a3 3 0 0 1 0 6H5a3 3 0 0 1 0-6Z",
+    graph: "M2 20C4.5 20 5 9 8.5 9s3 6 6.5 6 3-10 7-10v15Z",
+  };
+  function strengthIcon(shape) {
+    const id = "ytsb-strength-" + ++heatId;
+    return svgEl(
+      "svg",
+      { width: 24, height: 24, viewBox: "0 0 24 24" },
+      svgEl(
+        "defs",
+        {},
+        svgEl(
+          "linearGradient",
+          { id, x1: 0, x2: 1, y1: 0, y2: 0 },
+          svgEl("stop", { offset: 0, "stop-color": "white", "stop-opacity": 0.2 }),
+          svgEl("stop", { offset: 1, "stop-color": "white", "stop-opacity": 1 })
+        )
+      ),
+      svgEl("path", { d: STRENGTH_SHAPES[shape], fill: `url(#${id})` })
+    );
   }
 
   // A seek bar with its scrubber dot.
@@ -1277,14 +1313,14 @@
         menuRow({ label: "Seek bar", icon: seekBarIcon(), content: BAR_MODES[barMode], popup: true, onclick: () => showPanel(menu, "seekbar") }),
         menuRow({
           label: "Bar colour strength",
-          icon: seekBarIcon(),
+          icon: strengthIcon("bar"),
           content: percent(barStrength),
           popup: true,
           onclick: () => showPanel(menu, "barstrength"),
         }),
         menuRow({
           label: "Graph colour strength",
-          icon: graphIcon(),
+          icon: strengthIcon("graph"),
           content: percent(graphStrength),
           popup: true,
           onclick: () => showPanel(menu, "graphstrength"),
