@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube SponsorBlock
 // @namespace    https://github.com/zex0s
-// @version      1.8.4
+// @version      1.8.5
 // @description  Skips sponsors and other segments using SponsorBlock data, automatically or with a skip button, colours them on the progress bar and shows a notice when it skips. Settings are in the player settings menu.
 // @match        https://www.youtube.com/*
 // @grant        none
@@ -18,20 +18,20 @@
   "use strict";
 
   const API = "https://sponsor.ajay.app/api/skipSegments/";
-  const VERSION = "1.8.4"; // keep in step with @version above (shown at the bottom of the menu)
+  const VERSION = "1.8.5"; // keep in step with @version above (shown at the bottom of the menu)
   const CATEGORIES = {
-    // Defaults: sponsors skipped and shown; self-promo, endcards and previews
-    // shown in the bar only; the rest off. Notices are on for all of them unless
+    // Defaults for a new user. skip: auto skip; manual: skip button; bar/graph: where the
+    // colour shows; endCountdown: off, last5 or whole. Notices are on for all of them unless
     // Notification position is Off.
-    sponsor: { name: "Sponsor", color: "#00d400", bar: true, skip: true },
-    selfpromo: { name: "Self-promotion", color: "#ffff00", bar: true, skip: false },
-    interaction: { name: "Interaction reminder", color: "#cc00ff", bar: false, skip: false },
-    intro: { name: "Intro", color: "#00ffff", bar: false, skip: false },
-    outro: { name: "Endcards/credits", color: "#0202ed", bar: true, skip: false },
-    preview: { name: "Preview/recap", color: "#008fd6", bar: true, skip: false },
-    hook: { name: "Hook/greetings", color: "#395699", bar: false, skip: false },
-    filler: { name: "Filler tangent", color: "#7300ff", bar: false, skip: false },
-    music_offtopic: { name: "Non-music section", color: "#ff9900", bar: false, skip: false },
+    sponsor: { name: "Sponsor", color: "#00d400", skip: true, manual: false, bar: true, graph: true, endCountdown: "whole" },
+    selfpromo: { name: "Self-promotion", color: "#ffff00", skip: false, manual: true, bar: true, graph: true, endCountdown: "last5" },
+    interaction: { name: "Interaction reminder", color: "#cc00ff", skip: false, manual: true, bar: true, graph: false, endCountdown: "last5" },
+    intro: { name: "Intro", color: "#00ffff", skip: false, manual: true, bar: true, graph: false, endCountdown: "off" },
+    outro: { name: "Endcards/credits", color: "#0202ed", skip: false, manual: false, bar: true, graph: false, endCountdown: "last5" },
+    preview: { name: "Preview/recap", color: "#008fd6", skip: false, manual: true, bar: true, graph: false, endCountdown: "last5" },
+    hook: { name: "Hook/greetings", color: "#395699", skip: false, manual: true, bar: false, graph: false, endCountdown: "last5" },
+    filler: { name: "Filler tangent", color: "#7300ff", skip: false, manual: false, bar: false, graph: false, endCountdown: "off" },
+    music_offtopic: { name: "Non-music section", color: "#ff9900", skip: false, manual: false, bar: false, graph: false, endCountdown: "off" },
   };
   // Labels about the whole video (SponsorBlock "full" action), not a time range.
   const VIDEO_LABELS = {
@@ -72,7 +72,7 @@
   const NOTICE_STORE = "ytsb-notice-seconds";
   let noticeSeconds = (() => {
     const v = parseFloat(localStorage.getItem(NOTICE_STORE));
-    return v >= 1 && v <= 10 ? Math.round(v * 2) / 2 : 3;
+    return v >= 1 && v <= 10 ? Math.round(v * 2) / 2 : 4;
   })();
   const seconds = (v) => `${v}s`;
   const COUNTDOWN_STORE = "ytsb-countdown";
@@ -90,8 +90,15 @@
     const old = saved._v !== DEFAULTS_VERSION;
     const s = {};
     for (const [k, d] of Object.entries(CATEGORIES)) {
-      const mine = saved[k] || {};
-      s[k] = { color: d.color, bar: d.bar, skip: d.skip, manual: false,...(old ? { color: mine.color ?? d.color } : mine) };
+      const mine = saved[k];
+      const { name, ...defaults } = d;
+      // Nothing of this category saved (new user, or the oldest settings): the defaults above.
+      if (old || !mine) {
+        s[k] = { ...defaults, color: mine?.color ?? d.color };
+        continue;
+      }
+      // Saved by an older version, before some fields existed: those follow what was saved.
+      s[k] = { color: d.color, bar: d.bar, skip: d.skip, manual: false, ...mine };
       s[k].graph ??= s[k].bar; // "most replayed" graph colouring: as the bar until chosen separately
       // Countdown to end, until chosen: the whole section for sponsors, the last 5 seconds for
       // other categories that are skipped or shown, off for the rest.
@@ -219,6 +226,10 @@
     .ytsb-mark { display: block; width: 6px; height: 6px; border-radius: 50%; margin: 9px; }
     .ytsb-mark.ytsb-on-bar { width: 16px; height: 4px; border-radius: 2px; margin: 10px 4px; }
     .ytsb-panel .ytp-menuitem-label { white-space: nowrap; } /* so the panel's natural width fits each label */
+    /* Long pages: the header stays and the rows scroll under it. */
+    .ytsb-panel:has(> .ytp-panel-menu) { display: flex; flex-direction: column; overflow: hidden !important; }
+    .ytsb-panel > .ytp-panel-header { flex: none; }
+    .ytsb-panel > .ytp-panel-menu { display: block; flex: 1 1 auto; min-height: 0; overflow-y: auto; }
     /* Text-only rows start where the icons do in rows that have one (16px in). */
     .ytsb-panel .ytp-menuitem:not([role=menuitemradio]) > .ytp-menuitem-label:first-child { padding-left: 8px; }
     /* Hover painted on the cells, which carry YouTube's 8px end radii: a table row's own background stays square. */
@@ -849,7 +860,7 @@
   // section). Clicking either skips the section. They give way to every other notice.
   const LENGTH_STORE = "ytsb-length-notice";
   const LENGTH_NOTICES = { off: "Off", s0: "Any length", s15: "Over 15 seconds", s30: "Over 30 seconds", s60: "Over 1 minute", s120: "Over 2 minutes", s300: "Over 5 minutes" };
-  let lengthNotice = LENGTH_NOTICES[localStorage.getItem(LENGTH_STORE)] ? localStorage.getItem(LENGTH_STORE) : "off";
+  let lengthNotice = LENGTH_NOTICES[localStorage.getItem(LENGTH_STORE)] ? localStorage.getItem(LENGTH_STORE) : "s30";
   const END_COUNTDOWNS = { off: "Off", last5: "Last 5 seconds", whole: "Whole section" };
 
   // 75 -> "1:15", 3725 -> "1:02:05"
@@ -1618,11 +1629,15 @@
     panel.style.width = "max-content";
     panel.style.height = "auto";
     const r = panel.getBoundingClientRect();
-    const size = { w: Math.ceil(r.width), h: Math.min(Math.ceil(r.height), (player()?.clientHeight || 400) - 70) };
+    // At most the header and 10 rows; the rest scrolls.
+    const rows = panel.querySelectorAll(".ytp-panel-menu > .ytp-menuitem");
+    const tenRows = rows.length > 10 ? rows[10].getBoundingClientRect().top - r.top : Infinity;
+    const size = { w: Math.ceil(r.width), h: Math.ceil(Math.min(r.height, tenRows, (player()?.clientHeight || 400) - 70)) };
     panel.style.width = size.w + "px";
     panel.style.height = size.h + "px";
     // Capped height means a scrollbar, which would otherwise eat into the rows and clip their right ends.
-    size.w += panel.offsetWidth - panel.clientWidth;
+    const list = panel.querySelector(":scope > .ytp-panel-menu");
+    if (list) size.w += list.offsetWidth - list.clientWidth;
     panel.style.width = size.w + "px";
     return size;
   }
