@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube SponsorBlock
 // @namespace    https://github.com/zex0s
-// @version      1.9.2
+// @version      1.9.3
 // @description  Skips sponsors and other segments using SponsorBlock data, automatically or with a skip button, colours them on the progress bar and shows a notice when it skips. Settings are in the player settings menu.
 // @match        https://www.youtube.com/*
 // @grant        none
@@ -18,7 +18,7 @@
   "use strict";
 
   const API = "https://sponsor.ajay.app/api/skipSegments/";
-  const VERSION = "1.9.2"; // keep in step with @version above (shown at the bottom of the menu)
+  const VERSION = "1.9.3"; // keep in step with @version above (shown at the bottom of the menu)
   const CATEGORIES = {
     // Defaults for a new user. skip: auto skip; manual: skip button; bar/graph: where the
     // colour shows; endCountdown: off, last5 or whole. Notices are on for all of them unless
@@ -1006,7 +1006,7 @@
           // Only the whole-section countdown can be dismissed, like the skip button: x on hover.
           dismiss: mode === "whole" ? () => {
             endsInDismissed = s;
-            peek = "off"; // back only after the controls hide and return
+            peekNote = "off"; // back only after the controls hide and return (the button keeps its own)
             hideToast();
           } : null,
         });
@@ -1125,7 +1125,12 @@
   // With a dismissed button back for a moment with the controls: if no notice is up for the
   // section (no countdown to end showing all the way), a countdown to its end comes with it,
   // without the timer bar (it lasts as long as the controls do). Clicking it skips.
-  let peek = "off"; // "off" | "armed" (controls hid after a dismiss) | "on" (and came back)
+  // Each dismissed thing (the button, the whole-section countdown) comes back on its own:
+  // "off" | "armed" (controls hid after its dismiss) | "on" (and came back).
+  let peekBtn = "off";
+  let peekNote = "off";
+  const peekStep = (state, isDismissed, controls) =>
+    !isDismissed ? "off" : !controls ? "armed" : state === "armed" ? "on" : state;
   let peekText = "";
   function peekNotice(p, seg, t, rate) {
     const showing = !!p.querySelector(".ytsb-toast.ytsb-show");
@@ -1159,10 +1164,9 @@
     // (not straight after the dismiss, while they're still up), and goes again with them.
     // Either one dismissed is enough: the button, or the whole-section countdown.
     const controls = !p.classList.contains("ytp-autohide");
-    if (!dismissed.size && !endsInDismissed) peek = "off";
-    else if (!controls) peek = "armed";
-    else if (peek === "armed") peek = "on";
-    let seg = here.filter((s) => peek === "on" || !dismissed.has(s)).sort(onTop)[0] || null;
+    peekBtn = peekStep(peekBtn, dismissed.size > 0, controls);
+    peekNote = peekStep(peekNote, !!endsInDismissed, controls);
+    let seg = here.filter((s) => peekBtn === "on" || !dismissed.has(s)).sort(onTop)[0] || null;
     // In a section's last 5 seconds its countdown to end takes the button's place (clicking it
     // still skips), but only while that countdown is actually on screen: with the countdown off,
     // notices off, or another notice up first, the button stays, so there's always one to click.
@@ -1172,7 +1176,12 @@
       !!p.querySelector(".ytsb-toast.ytsb-show");
     if (seg && endsInShown && (seg.end - t) / rate <= COUNTDOWN_SECONDS) seg = null;
     // The notice comes back for a dismissed button's section, or for a dismissed countdown's.
-    const peekSeg = peek !== "on" ? null : dismissed.has(seg) ? seg : endsInDismissed === sectionSeg ? endsInDismissed : null;
+    // A countdown dismissed by itself follows its own state; otherwise a returning button
+    // brings a countdown along (when none is up).
+    const peekSeg =
+      endsInDismissed && endsInDismissed === sectionSeg
+        ? peekNote === "on" ? endsInDismissed : null
+        : peekBtn === "on" && dismissed.has(seg) ? seg : null;
     peekNotice(p, peekSeg, t, rate);
     p.classList.toggle("ytsb-has-skip", !!seg); // lets a bottom-right notice move up out of its way
     let wrap = p.querySelector(".ytsb-skipwrap");
@@ -1218,7 +1227,7 @@
         if (!buttonSeg) return;
         const t = mainVideo()?.currentTime ?? 0;
         for (const s of buttonsAt(t)) dismissed.add(s);
-        peek = "off"; // comes back only after the controls hide and return
+        peekBtn = "off"; // comes back only after the controls hide and return
         updateSkipButton(t);
       };
       close.addEventListener("mouseenter", () => showTooltip(close, "Dismiss"));
