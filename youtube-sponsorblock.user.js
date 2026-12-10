@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube SponsorBlock
 // @namespace    https://github.com/zex0s
-// @version      1.9.1
+// @version      1.9.2
 // @description  Skips sponsors and other segments using SponsorBlock data, automatically or with a skip button, colours them on the progress bar and shows a notice when it skips. Settings are in the player settings menu.
 // @match        https://www.youtube.com/*
 // @grant        none
@@ -18,7 +18,7 @@
   "use strict";
 
   const API = "https://sponsor.ajay.app/api/skipSegments/";
-  const VERSION = "1.9.1"; // keep in step with @version above (shown at the bottom of the menu)
+  const VERSION = "1.9.2"; // keep in step with @version above (shown at the bottom of the menu)
   const CATEGORIES = {
     // Defaults for a new user. skip: auto skip; manual: skip button; bar/graph: where the
     // colour shows; endCountdown: off, last5 or whole. Notices are on for all of them unless
@@ -175,6 +175,10 @@
       font: 500 14px/18.2px "YouTube Noto", Roboto, Arial, Helvetica, sans-serif; white-space: nowrap; /* as the notices */
       transition: background-color .1s, color .1s, padding-left .25s ease; }
     .ytsb-skipwrap:hover .ytsb-skip, .ytsb-skipwrap:focus-within .ytsb-skip { padding-left: 14px; }
+    /* Back with the controls after being dismissed: no x, no room kept for it. */
+    .ytsb-skipwrap.ytsb-nodismiss { padding-left: 0; }
+    .ytsb-skipwrap.ytsb-nodismiss .ytsb-dwrap { width: 0 !important; }
+    .ytsb-skipwrap.ytsb-nodismiss .ytsb-skip { padding-left: 18px !important; }
     .ytsb-skip svg { width: 24px; height: 24px; fill: currentColor; }
     .ytsb-skip:hover, .ytsb-skip:focus-visible, .ytsb-dismiss:hover, .ytsb-dismiss:focus-visible {
       background: rgba(255, 255, 255, .9); color: #0f0f0f; outline: none; }
@@ -206,8 +210,9 @@
     .ytsb-toast[data-pos$=middle] { left: 50%; transform: translateX(-50%); }
     .ytsb-toast .ytsb-dot { margin-right: 8px; }
     /* The x of a dismissable notice: no room until hovered, then grows in at the left. */
-    .ytsb-tdwrap { display: flex; align-items: center; flex: none; width: 0; overflow: hidden; transition: width .25s ease; }
-    .ytsb-toast.ytsb-dismissable .ytsb-hover .ytsb-tdwrap { width: 32px; }
+    .ytsb-tdwrap { display: flex; align-items: center; flex: none; width: 0; overflow: hidden; transition: width .25s ease, margin-left .25s ease; }
+    /* Over the pill's 16px left padding: 3px from the edge, as from the top and bottom. */
+    .ytsb-toast.ytsb-dismissable .ytsb-hover .ytsb-tdwrap { width: 32px; margin-left: -13px; }
     .ytsb-tdismiss { display: flex; align-items: center; justify-content: center; flex: none; width: 26px; height: 26px;
       padding: 0; border: none; border-radius: 50%; cursor: pointer; background: transparent; color: inherit;
       opacity: 0; transform: scale(.6); transition: opacity .2s, transform .25s ease, background-color .1s; }
@@ -1001,6 +1006,7 @@
           // Only the whole-section countdown can be dismissed, like the skip button: x on hover.
           dismiss: mode === "whole" ? () => {
             endsInDismissed = s;
+            peek = "off"; // back only after the controls hide and return
             hideToast();
           } : null,
         });
@@ -1151,8 +1157,9 @@
     if (dismissed.size && (here.length !== dismissed.size || here.some((s) => !dismissed.has(s)))) dismissed.clear();
     // A dismissed button comes back while the controls do, once they've hidden and returned
     // (not straight after the dismiss, while they're still up), and goes again with them.
+    // Either one dismissed is enough: the button, or the whole-section countdown.
     const controls = !p.classList.contains("ytp-autohide");
-    if (!dismissed.size) peek = "off";
+    if (!dismissed.size && !endsInDismissed) peek = "off";
     else if (!controls) peek = "armed";
     else if (peek === "armed") peek = "on";
     let seg = here.filter((s) => peek === "on" || !dismissed.has(s)).sort(onTop)[0] || null;
@@ -1164,9 +1171,13 @@
       toastKind === "section" && sectionSeg === seg && sectionText.includes(" ends in ") &&
       !!p.querySelector(".ytsb-toast.ytsb-show");
     if (seg && endsInShown && (seg.end - t) / rate <= COUNTDOWN_SECONDS) seg = null;
-    peekNotice(p, peek === "on" && dismissed.has(seg) ? seg : null, t, rate);
+    // The notice comes back for a dismissed button's section, or for a dismissed countdown's.
+    const peekSeg = peek !== "on" ? null : dismissed.has(seg) ? seg : endsInDismissed === sectionSeg ? endsInDismissed : null;
+    peekNotice(p, peekSeg, t, rate);
     p.classList.toggle("ytsb-has-skip", !!seg); // lets a bottom-right notice move up out of its way
     let wrap = p.querySelector(".ytsb-skipwrap");
+    // Back only for the controls after a dismiss: no x this time (it goes with the controls anyway).
+    wrap?.classList.toggle("ytsb-nodismiss", !!seg && dismissed.has(seg));
     if (seg && seg === buttonSeg && wrap?._skipHover) skipTip(wrap, t);
     if (seg === buttonSeg && (wrap || !seg)) return;
     buttonSeg = seg;
