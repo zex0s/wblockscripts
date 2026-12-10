@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube SponsorBlock
 // @namespace    https://github.com/zex0s
-// @version      1.8.1
+// @version      1.8.2
 // @description  Skips sponsors and other segments using SponsorBlock data, automatically or with a skip button, colours them on the progress bar and shows a notice when it skips. Settings are in the player settings menu.
 // @match        https://www.youtube.com/*
 // @grant        none
@@ -202,6 +202,8 @@
     .ytsb-videolabel.ytsb-flash, .ytp-autohide .ytsb-videolabel.ytsb-flash { opacity: 1; }
     /* Hidden while the video is held down for 2x, like YouTube's own controls. */
     .ytsb-holding .ytsb-videolabel, .ytsb-holding .ytsb-videolabel.ytsb-flash { opacity: 0; }
+    /* Switched off in the menu: fades out (and back in) straight away. */
+    .ytsb-label-off .ytsb-videolabel, .ytsb-label-off .ytsb-videolabel.ytsb-flash { opacity: 0; }
     .ytsb-videolabel .ytp-speedmaster-user-edu { position: relative; align-items: center;
       box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14); }
     .ytsb-has-label:not(.ytp-autohide) .ytsb-toast[data-pos=bottom-left] { bottom: 128px; }
@@ -239,6 +241,9 @@
   let videoId = null;
   let segments = [];
   let videoLabel = null; // the whole-video label, if any
+  // Whether to show that label at all (a menu switch, on by default).
+  const VIDEO_LABEL_STORE = "ytsb-video-label";
+  let videoLabelOn = localStorage.getItem(VIDEO_LABEL_STORE) !== "false";
 
   // Bottom left of the player, in the notice style, shown with the player's
   // controls (fades out with them). A whole-video sponsor or self-promotion
@@ -252,7 +257,8 @@
         (CATEGORIES[videoLabel.cat] && {
           name: videoLabel.cat === "sponsor" ? "Sponsored video" : `${CATEGORIES[videoLabel.cat].name} video`,
         }));
-    p.classList.toggle("ytsb-has-label", !!info); // lets a bottom-left notice move up out of its way
+    p.classList.toggle("ytsb-has-label", !!info && videoLabelOn); // lets a bottom-left notice move up out of its way
+    p.classList.toggle("ytsb-label-off", !videoLabelOn);
     let box = p.querySelector(".ytsb-videolabel");
     if (!info) {
       box?.remove();
@@ -1632,6 +1638,21 @@
             countdown = !countdown;
             localStorage.setItem(COUNTDOWN_STORE, String(countdown));
             r.setAttribute("aria-checked", String(countdown));
+          },
+        }),
+        menuRow({
+          label: "Exclusive access tag",
+          icon: menuIcon(
+            "M17.63 5.84C17.27 5.33 16.67 5 16 5L5 5.01C3.9 5.01 3 5.9 3 7v10c0 1.1.9 1.99 2 1.99L16 19c.67 0 1.27-.33 1.63-.84L22 12l-4.37-6.16ZM16 17H5V7h11l3.55 5L16 17Z"
+          ),
+          role: "menuitemcheckbox",
+          checked: videoLabelOn,
+          content: el("div", { className: "ytp-menuitem-toggle-checkbox" }),
+          onclick: (r) => {
+            videoLabelOn = !videoLabelOn;
+            localStorage.setItem(VIDEO_LABEL_STORE, String(videoLabelOn));
+            r.setAttribute("aria-checked", String(videoLabelOn));
+            showVideoLabel(); // fades the tag on this video in or out right away
           },
         }),
         menuRow({
