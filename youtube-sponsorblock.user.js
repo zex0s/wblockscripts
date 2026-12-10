@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube SponsorBlock
 // @namespace    https://github.com/zex0s
-// @version      1.9.7
+// @version      1.9.8
 // @description  Skips sponsors and other segments using SponsorBlock data, automatically or with a skip button, colours them on the progress bar and shows a notice when it skips. Settings are in the player settings menu.
 // @match        https://www.youtube.com/*
 // @grant        none
@@ -18,7 +18,7 @@
   "use strict";
 
   const API = "https://sponsor.ajay.app/api/skipSegments/";
-  const VERSION = "1.9.7"; // keep in step with @version above (shown at the bottom of the menu)
+  const VERSION = "1.9.8"; // keep in step with @version above (shown at the bottom of the menu)
   const CATEGORIES = {
     // Defaults for a new user. skip: auto skip; manual: skip button; bar/graph: where the
     // colour shows; endCountdown: off, last5 or whole. Notices are on for all of them unless
@@ -67,6 +67,10 @@
   };
   let barStrength = storedStrength(BAR_STRENGTH_STORE, 0.5);
   let graphStrength = storedStrength(GRAPH_STRENGTH_STORE, 0.75);
+  // Played part on the graph: every section shown at all (bar or graph) is also coloured on the
+  // "most replayed" graph up to where playback is, like the red bar's played part (on by default).
+  const GRAPH_PLAYED_STORE = "ytsb-graph-played";
+  let graphPlayed = localStorage.getItem(GRAPH_PLAYED_STORE) !== "false";
   const percent = (v) => Math.round(v * 100) + "%";
   // How long one-off notices stay up, 1 to 10 seconds in half seconds (default 3).
   const NOTICE_STORE = "ytsb-notice-seconds";
@@ -537,11 +541,14 @@
     return area ? { d: area, line: false } : null;
   }
 
-  // What the graph currently is (its shape and width): when this changes, colour it again.
-  const heatKey = (map) =>
-    [...map.querySelectorAll(".ytp-heat-map-chapter svg")].map((svg) => heatCurve(svg)?.d.length || 0).join(",") +
-    "|" +
-    Math.round(map.getBoundingClientRect().width);
+  // What the graph currently is (its shape and width, and with "Played part on graph" on, where
+  // playback is, to a pixel or so): when this changes, colour it again.
+  const heatKey = (map) => {
+    const width = Math.round(map.getBoundingClientRect().width);
+    const video = mainVideo();
+    const at = graphPlayed && video?.duration > 0 ? Math.round((video.currentTime / video.duration) * width) : "";
+    return [...map.querySelectorAll(".ytp-heat-map-chapter svg")].map((svg) => heatCurve(svg)?.d.length || 0).join(",") + `|${width}|${at}`;
+  };
 
   // YouTube's own white graph: its curve (filled white, fading down, with a white line), or
   // in the older player the filled rects clipped to the shape. Hidden where we colour it.
@@ -560,7 +567,13 @@
     map._ytsbKey = heatKey(map);
     map._ytsbDrew = false;
     if (barMode === "off" || inAd() || !(video.duration > 0)) return;
-    const shown = segments.filter((s) => settings[s.cat]?.graph).sort((a, b) => -onTop(a, b)); // topmost drawn last
+    // Sections coloured on the graph: those set to show there, all the way; and with "Played part
+    // on graph" on, every other section shown on the bar, up to where playback is.
+    const played = graphPlayed ? video.currentTime : -Infinity;
+    const until = (s) => (settings[s.cat].graph ? s.end : Math.min(s.end, played));
+    const shown = segments
+      .filter((s) => settings[s.cat]?.graph || (settings[s.cat]?.bar && s.start < played))
+      .sort((a, b) => -onTop(a, b)); // topmost drawn last
     for (const chapter of map.querySelectorAll(".ytp-heat-map-chapter")) {
       const svg = chapter.querySelector("svg");
       const shape = heatCurve(svg);
@@ -581,7 +594,7 @@
       defs.append(nativeMask);
       for (const s of shown) {
         const start = Math.max((s.start / video.duration) * 100, ch.start);
-        const end = Math.min((s.end / video.duration) * 100, ch.start + ch.width);
+        const end = Math.min((until(s) / video.duration) * 100, ch.start + ch.width);
         if (end <= start) continue;
         const id = "ytsb-heat-" + ++heatId;
         const color = settings[s.cat].color;
@@ -707,6 +720,7 @@
     const wanted = segments.some((s) => settings[s.cat]?.bar);
     if (strips.some((s) => !s.isConnected) || (wanted && !strips.length)) return drawBar();
     applyClip(video);
+    if (graphPlayed) checkHeatMap(); // the graph's played colour follows playback (and seeks)
   }
 
   // ==================== SKIPPING ====================
@@ -802,7 +816,8 @@
   // Layout (bits): format 4, then position 3, seek bar mode 2, countdown 1, length notice 3,
   // exclusive access tag 1, bar strength 5, graph strength 5 (in 5% steps), notification length 5
   // (half seconds from 1s); then per category, in order: skip 2, bar 1, graph 1, end countdown 2,
-  // custom colour 1 (+24 bits of the colour when set). The last character is a check.
+  // custom colour 1 (+24 bits of the colour when set); then the groups added later, each a 1 bit
+  // and its fields: 1.9.8, played part on graph 1. The last character is a check.
   //
   // APPEND ONLY, so older versions can read codes from newer ones: anything added later (a
   // setting, a category, a per-category field) goes after everything above, and option lists
@@ -849,6 +864,8 @@
       if (custom) put(parseInt(c.color.slice(1), 16), 24);
     }
     // New groups go here, in order, each starting with put(1, 1).
+    put(1, 1); // group 1 (1.9.8): played part on graph 1
+    put(graphPlayed ? 1 : 0, 1);
     while (bits.length % 5) bits.push(0);
     let out = "";
     for (let i = 0; i < bits.length; i += 5) out += CODE_ALPHABET[bits.slice(i, i + 5).reduce((a, b) => a * 2 + b, 0)];
@@ -905,7 +922,9 @@
       // New groups go here, in the same order, each read only if there:
       //   if (more()) next.someSetting = pick(SOME_OPTIONS, get(2), someSetting);
       // Groups after the last one this version knows (from a newer version) are ignored.
-      ({ position, barMode, countdown, lengthNotice, videoLabelOn, barStrength, graphStrength, noticeSeconds } = next);
+      next.graphPlayed = more() ? get(1) === 1 : graphPlayed; // group 1 (1.9.8)
+      ({ position, barMode, countdown, lengthNotice, videoLabelOn, barStrength, graphStrength, noticeSeconds, graphPlayed } = next);
+      localStorage.setItem(GRAPH_PLAYED_STORE, String(graphPlayed));
       localStorage.setItem(POSITION_STORE, position);
       localStorage.setItem(BAR_STORE, barMode);
       localStorage.setItem(COUNTDOWN_STORE, String(countdown));
@@ -1798,6 +1817,8 @@
     "Seek bar": "Show section colours on the seek bar, and whether over the played part too.",
     "Bar colour strength": "How strong the section colours are on the seek bar.",
     "Graph colour strength": "How much the section colours replace the white of the Most replayed graph.",
+    "Played part on graph":
+      "Also colour the Most replayed graph for every section shown on the bar, up to where you are in the video.",
     "Countdown before Auto skip": "Count down 5 seconds before an auto skip. Click the countdown to cancel that skip.",
     "Exclusive access tag": "Show a tag when the whole video is labelled, such as exclusive access or a sponsored video.",
     "Section length notice": "When a section you watch starts, show how long it lasts. Click it to skip the section.",
@@ -1950,7 +1971,8 @@
     const id = "ytsb-mark-" + ++heatId;
     const lift = c.bar ? -3 : 0; // the curve sits higher when the bar is under it
     // Narrower than the bar marker, so with its round ends the curve stays inside the bar's width.
-    const curve = "M5.6 16C7.2 16 7.6 10 9.2 10S10.8 13 12.4 13 14 9 15.6 9 17.2 16 18.4 16";
+    // A small hill, then a tall spike: unequal peaks, so it reads as a graph, not an "m".
+    const curve = "M5.6 16C6.6 16 7.2 13.5 8.4 13.5S10 15 11 15 13.2 8 14.4 8 16.6 16 18.4 16";
     // Same look as the bar dots: the colour at the bar strength over a faint white base.
     const tinted = (attrs) => [
       svgEl("path", { ...attrs, opacity: 0.2, ...(attrs.stroke ? { stroke: "white" } : { fill: attrs.fill === "none" ? "none" : "white" }) }),
@@ -2267,6 +2289,19 @@
           content: percent(graphStrength),
           popup: true,
           onclick: () => showPanel(menu, "graphstrength"),
+        }),
+        menuRow({
+          label: "Played part on graph",
+          icon: menuIcon("M3.5 18.49l6-6.01 4 4L22 6.92l-1.41-1.41-7.09 7.97-4-4L2 16.99z"),
+          role: "menuitemcheckbox",
+          checked: graphPlayed,
+          content: el("div", { className: "ytp-menuitem-toggle-checkbox" }),
+          onclick: (r) => {
+            graphPlayed = !graphPlayed;
+            localStorage.setItem(GRAPH_PLAYED_STORE, String(graphPlayed));
+            r.setAttribute("aria-checked", String(graphPlayed));
+            drawBar(); // the graph's colours change right away
+          },
         }),
         menuRow({
           label: "Countdown before Auto skip",
