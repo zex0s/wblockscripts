@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube SponsorBlock
 // @namespace    https://github.com/zex0s
-// @version      1.9.5
+// @version      1.9.6
 // @description  Skips sponsors and other segments using SponsorBlock data, automatically or with a skip button, colours them on the progress bar and shows a notice when it skips. Settings are in the player settings menu.
 // @match        https://www.youtube.com/*
 // @grant        none
@@ -18,7 +18,7 @@
   "use strict";
 
   const API = "https://sponsor.ajay.app/api/skipSegments/";
-  const VERSION = "1.9.5"; // keep in step with @version above (shown at the bottom of the menu)
+  const VERSION = "1.9.6"; // keep in step with @version above (shown at the bottom of the menu)
   const CATEGORIES = {
     // Defaults for a new user. skip: auto skip; manual: skip button; bar/graph: where the
     // colour shows; endCountdown: off, last5 or whole. Notices are on for all of them unless
@@ -183,23 +183,25 @@
     .ytsb-skipwrap.ytsb-nodismiss .ytsb-dwrap { width: 0 !important; }
     .ytsb-skipwrap.ytsb-nodismiss .ytsb-skip { padding-left: 18px !important; }
     .ytsb-skip svg { width: 24px; height: 24px; fill: currentColor; }
-    /* Timer fill: one fill across the whole pill, from its left edge, so with the x in view it
-       starts at the x (nothing lit at the start of a section) and scales with the pill as it grows. */
+    /* Timer fill. Its edge is pinned to the button's right end, in a bar as wide as the unhovered skip
+       part (--ytsb-sw), so the x growing in doesn't move it. Whatever lies left of that bar (the x's
+       space, on hover) is behind the edge: it gets the same tint, faded in over the first 10% of the
+       section so nothing is lit right at the start. */
     .ytsb-pill { position: relative; isolation: isolate; }
     .ytsb-skip { position: relative; isolation: isolate; }
-    .ytsb-sfill { position: absolute; inset: 0; z-index: -1; background: rgba(255, 255, 255, .08);
-      transform-origin: left; transform: scaleX(0); pointer-events: none; }
+    .ytsb-sbar { position: absolute; top: 0; bottom: 0; right: 0; width: var(--ytsb-sw, 0px); z-index: -1; pointer-events: none; }
+    .ytsb-sbefore { position: absolute; top: 0; bottom: 0; left: 0; right: var(--ytsb-sw, 0px); z-index: -1;
+      background: rgba(255, 255, 255, .08); opacity: 0; pointer-events: none; }
+    .ytsb-sfill { position: absolute; inset: 0; background: rgba(255, 255, 255, .08);
+      transform-origin: left; transform: scaleX(0); }
     /* Over the skip part on hover: the white rounded shape (outside its corners the pill's light fill
-       carries on), and on it a dark twin of the fill clipped to that shape. The twin spans the pill too
-       (reaching left over the x's space, --ytsb-dw), so its edge lines up with the light one. */
-    .ytsb-skipwrap { --ytsb-dw: 0px; }
-    .ytsb-skipwrap:is(:hover, :focus-within):not(.ytsb-nodismiss) { --ytsb-dw: 40px; }
+       carries on), and on it a dark twin of the bar clipped to that shape, its edge in the same place. */
     .ytsb-skip::before { content: ""; position: absolute; inset: 0; z-index: -2; border-radius: 20px;
       background: transparent; transition: background-color .1s; pointer-events: none; }
     .ytsb-sclip { position: absolute; inset: 0; z-index: -1; border-radius: 20px; overflow: hidden;
       opacity: 0; transition: opacity .1s; pointer-events: none; }
-    .ytsb-sclip .ytsb-sfill { z-index: auto; left: calc(-1 * var(--ytsb-dw)); background: rgba(0, 0, 0, .08);
-      transition: left .25s ease; }
+    .ytsb-sclip .ytsb-sbar { z-index: auto; }
+    .ytsb-sclip .ytsb-sfill { background: rgba(0, 0, 0, .08); }
     .ytsb-skip:hover::before, .ytsb-skip:focus-visible::before { background: rgba(255, 255, 255, .9); }
     .ytsb-skip:hover .ytsb-sclip, .ytsb-skip:focus-visible .ytsb-sclip { opacity: 1; }
     .ytsb-skip:hover, .ytsb-skip:focus-visible { color: #0f0f0f; outline: none; }
@@ -1193,23 +1195,35 @@
   function syncSkipFill(wrap, seg, t) {
     const video = mainVideo();
     const fills = [...wrap.querySelectorAll(".ytsb-sfill")]; // the light one and its dark twin, in step
+    const before = wrap.querySelector(".ytsb-sbefore");
     if (!video || !fills.length) return;
+    // The bar's width: the skip part as it is without hover (padding 18 + 12, gap 4, icon 24).
+    const label = wrap.querySelector(".ytsb-skip > span");
+    const sw = Math.ceil(label.getBoundingClientRect().width) + 58 + "px";
+    if (wrap.style.getPropertyValue("--ytsb-sw") !== sw) wrap.style.setProperty("--ytsb-sw", sw);
     const len = seg.end - seg.start;
     const at = Math.min(1, Math.max(0, (t - seg.start) / len));
     const a = fills[0].getAnimations()[0];
     const now = a ? a._from + (1 - a._from) * (a.effect.getComputedTiming().progress ?? 1) : -1; // fill shown now
     const rate = video.playbackRate || 1;
     if (!a || a._seg !== seg || Math.abs(now - at) > 0.01 || a._rate !== rate) {
+      const duration = Math.max(0, ((seg.end - t) / rate) * 1000);
       for (const f of fills) {
         f.getAnimations().forEach((x) => x.cancel());
-        const n = f.animate([{ transform: `scaleX(${at})` }, { transform: "scaleX(1)" }], {
-          duration: Math.max(0, ((seg.end - t) / rate) * 1000),
-          fill: "forwards",
-        });
+        const n = f.animate([{ transform: `scaleX(${at})` }, { transform: "scaleX(1)" }], { duration, fill: "forwards" });
         Object.assign(n, { _seg: seg, _rate: rate, _from: at });
       }
+      // The x's space: faded in over the first 10% of the section, then fully tinted.
+      before.getAnimations().forEach((x) => x.cancel());
+      const FADE = 0.1;
+      if (at >= FADE || !duration) before.style.opacity = 1;
+      else {
+        before.style.opacity = "";
+        const k = Math.min(1, ((((FADE - at) * len) / rate) * 1000) / duration);
+        before.animate([{ opacity: at / FADE, offset: 0 }, { opacity: 1, offset: k }, { opacity: 1, offset: 1 }], { duration, fill: "forwards" });
+      }
     }
-    for (const f of fills) {
+    for (const f of [...fills, before]) {
       for (const x of f.getAnimations()) {
         if (video.paused && x.playState === "running") x.pause();
         else if (!video.paused && x.playState === "paused") x.play();
@@ -1269,7 +1283,8 @@
       const skip = el(
         "button",
         { className: "ytsb-skip ytsb-act", type: "button" },
-        el("div", { className: "ytsb-sclip" }, el("div", { className: "ytsb-sfill" })), // the timer fill's dark twin, for hover
+        // the timer fill's dark twin, for hover
+        el("div", { className: "ytsb-sclip" }, el("div", { className: "ytsb-sbar" }, el("div", { className: "ytsb-sfill" }))),
         el("span"),
         icon("M5 18l10-6L5 6v12ZM17 6v12h2V6h-2Z") // ▶| like YouTube's skip-ad button
       );
@@ -1284,7 +1299,8 @@
         el(
           "div",
           { className: "ytsb-pill" },
-          el("div", { className: "ytsb-sfill" }), // timer fill: how far through the section
+          el("div", { className: "ytsb-sbefore" }), // tint left of the bar (the x's space)
+          el("div", { className: "ytsb-sbar" }, el("div", { className: "ytsb-sfill" })), // timer fill: how far through the section
           el("div", { className: "ytsb-dwrap" }, close),
           skip
         )
