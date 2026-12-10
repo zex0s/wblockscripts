@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube SponsorBlock
 // @namespace    https://github.com/zex0s
-// @version      1.7.0
+// @version      1.7.1
 // @description  Skips sponsors and other segments using SponsorBlock data, automatically or with a skip button, colours them on the progress bar and shows a notice when it skips. Settings are in the player settings menu.
 // @match        https://www.youtube.com/*
 // @grant        none
@@ -65,7 +65,7 @@
     return v >= 0.05 && v <= 1 ? clampStrength(v) : fallback;
   };
   let barStrength = storedStrength(BAR_STRENGTH_STORE, 0.5);
-  let graphStrength = storedStrength(GRAPH_STRENGTH_STORE, 0.7);
+  let graphStrength = storedStrength(GRAPH_STRENGTH_STORE, 0.75);
   const percent = (v) => Math.round(v * 100) + "%";
   const COUNTDOWN_STORE = "ytsb-countdown";
   let countdown = localStorage.getItem(COUNTDOWN_STORE) !== "false"; // on by default
@@ -411,18 +411,37 @@
   }
   let heatId = 0;
 
+  // The graph's shape in one chapter's SVG. The current player draws it as a
+  // curve (path.ytp-modern-heat-map); the older player, which Safari can get,
+  // only as the filled area's clip path (.ytp-heat-map-path). An area gets no
+  // outline from us, as that would also draw its bottom edge.
+  function heatCurve(svg) {
+    const curve = svg?.querySelector("path.ytp-modern-heat-map")?.getAttribute("d");
+    if (curve) return { d: curve, line: true };
+    const area = svg?.querySelector(".ytp-heat-map-path")?.getAttribute("d");
+    return area ? { d: area, line: false } : null;
+  }
+
+  // What the graph currently is (its shape and width): when this changes, colour it again.
+  const heatKey = (map) =>
+    [...map.querySelectorAll(".ytp-heat-map-chapter svg")].map((svg) => heatCurve(svg)?.d.length || 0).join(",") +
+    "|" +
+    Math.round(map.getBoundingClientRect().width);
+
   function drawHeatMap(video) {
     const map = document.querySelector("#movie_player .ytp-heat-map-container");
     if (!map) return;
     map.querySelectorAll(".ytsb-heat").forEach((g) => g.remove());
-    map._ytsbCurve = map.querySelector("path.ytp-modern-heat-map")?.getAttribute("d") || "";
     const mapRect = map.getBoundingClientRect();
-    if (barMode === "off" || inAd() || !(video.duration > 0) || !mapRect.width) return;
+    if (!mapRect.width) return; // not laid out yet (shown on hover): try again then, so don't mark it done
+    map._ytsbKey = heatKey(map);
+    if (barMode === "off" || inAd() || !(video.duration > 0)) return;
     const shown = segments.filter((s) => settings[s.cat]?.graph).sort((a, b) => -onTop(a, b)); // topmost drawn last
     for (const chapter of map.querySelectorAll(".ytp-heat-map-chapter")) {
       const svg = chapter.querySelector("svg");
-      const d = svg?.querySelector("path.ytp-modern-heat-map")?.getAttribute("d");
-      if (!d) continue;
+      const shape = heatCurve(svg);
+      if (!shape) continue;
+      const { d, line } = shape;
       const r = chapter.getBoundingClientRect();
       const ch = { start: ((r.left - mapRect.left) / mapRect.width) * 100, width: (r.width / mapRect.width) * 100 };
       if (!(ch.width > 0)) continue;
@@ -448,8 +467,8 @@
           svgEl("path", {
             d,
             fill: `url(#${id}-fill)`,
-            stroke: color,
-            "stroke-opacity": Math.min(1, graphStrength + 0.3), // the line stays a step stronger than the fill (full at 70%)
+            stroke: line ? color : "none",
+            "stroke-opacity": Math.min(1, graphStrength + 0.3), // the line stays a step stronger than the fill (full from 70%)
             "stroke-width": "2px",
             "clip-path": `url(#${id}-clip)`,
           })
@@ -464,8 +483,7 @@
     const map = document.querySelector("#movie_player .ytp-heat-map-container");
     const video = mainVideo();
     if (!map || !video) return;
-    const curve = map.querySelector("path.ytp-modern-heat-map")?.getAttribute("d") || "";
-    if (curve !== map._ytsbCurve) drawHeatMap(video);
+    if (heatKey(map) !== map._ytsbKey) drawHeatMap(video);
   }
 
   // Re-clip whenever YouTube moves its red bar (playback, drag, click-to-seek).
@@ -1143,7 +1161,7 @@
         localStorage.setItem(GRAPH_STRENGTH_STORE, v);
         drawBar(); // redraws the graph too
       },
-      0.7,
+      0.75,
     ],
   };
 
@@ -1181,7 +1199,7 @@
       b._ytsbActivate = () => apply(+slider.value + delta);
       return b;
     };
-    const chips = [0.25, 0.5, 0.7, 1].map((v) => {
+    const chips = [0.25, 0.5, 0.75, 1].map((v) => {
       const b = el("button", { className: "ytp-button ytp-variable-speed-panel-preset-button ytp-variable-speed-panel-button ytsb-act" }, el("span", {}, percent(v)));
       b._ytsbActivate = () => apply(v);
       return el(
