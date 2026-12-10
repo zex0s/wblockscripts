@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube SponsorBlock
 // @namespace    https://github.com/zex0s
-// @version      1.8.6
+// @version      1.8.7
 // @description  Skips sponsors and other segments using SponsorBlock data, automatically or with a skip button, colours them on the progress bar and shows a notice when it skips. Settings are in the player settings menu.
 // @match        https://www.youtube.com/*
 // @grant        none
@@ -18,7 +18,7 @@
   "use strict";
 
   const API = "https://sponsor.ajay.app/api/skipSegments/";
-  const VERSION = "1.8.6"; // keep in step with @version above (shown at the bottom of the menu)
+  const VERSION = "1.8.7"; // keep in step with @version above (shown at the bottom of the menu)
   const CATEGORIES = {
     // Defaults for a new user. skip: auto skip; manual: skip button; bar/graph: where the
     // colour shows; endCountdown: off, last5 or whole. Notices are on for all of them unless
@@ -171,7 +171,7 @@
     .ytsb-dismiss svg { width: 18px; height: 18px; fill: currentColor; }
     .ytsb-skip { display: flex; align-items: center; gap: 4px; height: 100%; padding: 0 12px 0 18px; border: none;
       border-radius: 20px; cursor: pointer; background: transparent; color: #fff;
-      font: 500 14px "YouTube Sans", Roboto, Arial, sans-serif; white-space: nowrap;
+      font: 500 14px/18.2px "YouTube Noto", Roboto, Arial, Helvetica, sans-serif; white-space: nowrap; /* as the notices */
       transition: background-color .1s, color .1s, padding-left .25s ease; }
     .ytsb-skipwrap:hover .ytsb-skip, .ytsb-skipwrap:focus-within .ytsb-skip { padding-left: 14px; }
     .ytsb-skip svg { width: 24px; height: 24px; fill: currentColor; }
@@ -348,7 +348,9 @@
     segments = [];
     videoLabel = null;
     cancelled.clear();
+    landed.clear();
     dismissed.clear();
+    lastTick = null;
     sectionSeg = lengthShownFor = null;
     drawBar();
     showVideoLabel();
@@ -648,11 +650,18 @@
   // only: once playback leaves it (past its end, or back before its countdown)
   // it is armed again, so coming back to it counts down as normal.
   const cancelled = new Set();
+  let lastTick = null; // playback time at the last check, to tell playing into a section from landing in it
+  const landed = new Set(); // auto skip sections made manual by landing in their middle
 
   function rearm(video, t) {
     const ahead = COUNTDOWN_SECONDS * video.playbackRate;
-    for (const s of cancelled) if (t >= s.end || t < s.start - ahead) cancelled.delete(s);
-    for (const s of dismissed) if (t >= s.end || t < s.start) dismissed.delete(s);
+    // Landed in the middle (not cancelled by hand): armed again as soon as playback is back before it.
+    for (const s of cancelled) {
+      if (t >= s.end || t < s.start - (landed.has(s) ? 0 : ahead)) {
+        cancelled.delete(s);
+        landed.delete(s);
+      }
+    }
   }
 
   function cancelCountdown() {
@@ -960,12 +969,23 @@
     const video = mainVideo();
     if (!video || inAd()) return;
     const t = video.currentTime;
+    const last = lastTick;
+    lastTick = t;
     rearm(video, t);
     let muting = null;
     for (const s of segments) {
       if (!settings[s.cat]?.skip || cancelled.has(s) || t < s.start || t >= s.end - 0.05) continue;
       if (s.action === "mute") {
         muting = s;
+        continue;
+      }
+      // Auto skip only when playback runs into the section from its start. Landing in the
+      // middle (a click on the bar, a key, resuming there) makes it a manual skip for this pass,
+      // as if its auto skip were cancelled: skip button, and its countdown to end.
+      const fromStart = last === null ? t - s.start < 0.5 : last < s.start && t - last <= 2 * video.playbackRate;
+      if (!fromStart) {
+        cancelled.add(s);
+        landed.add(s);
         continue;
       }
       // Overlapping auto skip segments go in one jump, so one notice and no second skip right after.
@@ -992,12 +1012,13 @@
 
   // Segments that skip by themselves (auto skip, not cancelled this pass).
   const isAuto = (s) => s.action === "skip" && settings[s.cat]?.skip && !cancelled.has(s);
-  // Segments whose skip button was dismissed (x), for this pass only: like a
-  // cancelled auto skip, leaving the segment brings the button back next time.
+  // The sections the skip button was dismissed (x) for: all the ones with a button at that
+  // point, so overlapping sections don't bring it straight back. It stays away until that
+  // group changes (a section starts or ends, or playback leaves), then shows again.
   const dismissed = new Set();
-  // Segments the skip button is for: manual skip, and auto skip cancelled this pass; not dismissed.
-  const hasButton = (s) =>
-    s.action === "skip" && !dismissed.has(s) && (settings[s.cat]?.manual || (settings[s.cat]?.skip && cancelled.has(s)));
+  // Segments the skip button is for: manual skip, and auto skip cancelled this pass.
+  const hasButton = (s) => s.action === "skip" && (settings[s.cat]?.manual || (settings[s.cat]?.skip && cancelled.has(s)));
+  const buttonsAt = (t) => segments.filter((s) => hasButton(s) && t >= s.start && t < s.end - 0.05);
   // Any segment that is skipped one way or the other.
   const isSkippable = (s) => s.action === "skip" && (settings[s.cat]?.skip || settings[s.cat]?.manual);
 
@@ -1021,11 +1042,14 @@
   function updateSkipButton(t) {
     const p = player();
     if (!p) return;
-    // One button even where segments overlap: the earliest-starting one here,
-    // the same one the bar shows on top.
-    const seg = segments.find((s) => hasButton(s) && t >= s.start && t < s.end - 0.05) || null;
+    // One button even where segments overlap: the one the bar shows on top (and the
+    // section notice names), so a sponsor made manual by landing in it beats self-promotion.
+    const here = buttonsAt(t);
+    if (dismissed.size && (here.length !== dismissed.size || here.some((s) => !dismissed.has(s)))) dismissed.clear();
+    const seg = here.filter((s) => !dismissed.has(s)).sort(onTop)[0] || null;
     p.classList.toggle("ytsb-has-skip", !!seg); // lets a bottom-right notice move up out of its way
     let wrap = p.querySelector(".ytsb-skipwrap");
+    if (seg && seg === buttonSeg && wrap?._skipHover) skipTip(wrap, t);
     if (seg === buttonSeg && (wrap || !seg)) return;
     buttonSeg = seg;
     if (!wrap) {
@@ -1063,16 +1087,40 @@
         close.blur();
         hideTooltip();
         if (!buttonSeg) return;
-        dismissed.add(buttonSeg);
-        updateSkipButton(mainVideo()?.currentTime ?? 0); // the next overlapping segment's button, if any, takes over
+        const t = mainVideo()?.currentTime ?? 0;
+        for (const s of buttonsAt(t)) dismissed.add(s);
+        updateSkipButton(t);
       };
       close.addEventListener("mouseenter", () => showTooltip(close, "Dismiss"));
       close.addEventListener("mouseleave", hideTooltip);
+      // Tracked here, not with :hover, which Safari drops when the text changes.
+      skip.addEventListener("mouseenter", () => {
+        wrap._skipHover = true;
+        skipTip(wrap, mainVideo()?.currentTime ?? 0, true);
+      });
+      skip.addEventListener("mouseleave", () => {
+        wrap._skipHover = false;
+        hideTooltip();
+      });
       p.append(wrap);
     }
-    if (seg) wrap.querySelector(".ytsb-skip > span").textContent = `Skip ${CATEGORIES[seg.cat].name}`;
-    else hideTooltip();
+    if (seg) {
+      wrap.querySelector(".ytsb-skip > span").textContent = `Skip ${CATEGORIES[seg.cat].name}`;
+      if (wrap._skipHover) skipTip(wrap, t, true); // another section's button took over: re-placed
+    } else hideTooltip();
     wrap.classList.toggle("ytsb-show", !!seg);
+  }
+
+  // The skip button's tooltip: how much a press skips from here (through overlapping skipped
+  // sections too), counting down while it shows.
+  function skipTip(wrap, t, show = false) {
+    if (!buttonSeg) return;
+    // Rounded up like the countdown to end, so the two agree and it never reads 0:00.
+    const text = `Skips ${clock(Math.max(1, Math.ceil(chainEnd(buttonSeg, isSkippable) - t)))}`;
+    const skip = wrap.querySelector(".ytsb-skip");
+    if (show) return showTooltip(skip, text);
+    const span = tooltip?.querySelector(".ytp-tooltip-text");
+    if (span && span.textContent !== text) span.textContent = text; // in place: no fade on each tick
   }
 
   // A tooltip like YouTube's own (as on the player buttons), built from its
