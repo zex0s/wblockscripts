@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube SponsorBlock
 // @namespace    https://github.com/zex0s
-// @version      1.6.2
+// @version      1.7.0
 // @description  Skips sponsors and other segments using SponsorBlock data, automatically or with a skip button, colours them on the progress bar and shows a notice when it skips. Settings are in the player settings menu.
 // @match        https://www.youtube.com/*
 // @grant        none
@@ -32,6 +32,10 @@
     filler: { name: "Filler tangent", color: "#7300ff", bar: false, skip: false },
     music_offtopic: { name: "Non-music section", color: "#ff9900", bar: false, skip: false },
   };
+  // Labels about the whole video (SponsorBlock "full" action), not a time range.
+  const VIDEO_LABELS = {
+    exclusive_access: { name: "Exclusive access" }, // the creator got the product or access free or subsidised
+  };
   const STORE = "ytsb-settings";
   // "off" turns skip notices off for every category.
   const POSITIONS = {
@@ -45,11 +49,24 @@
   };
   const POSITION_STORE = "ytsb-position";
   let position = POSITIONS[localStorage.getItem(POSITION_STORE)] ? localStorage.getItem(POSITION_STORE) : "top-right";
-  // How segments show on the seek bar (only categories with "Show in seek bar" on):
+  // How segments show on the seek bar (only categories whose Show includes the bar):
   // off = none, unplayed = cleared as the red played part passes, all = also over the red part.
   const BAR_MODES = { off: "Hidden", unplayed: "Show", all: "Show over red bar" };
   const BAR_STORE = "ytsb-bar-mode";
   let barMode = BAR_MODES[localStorage.getItem(BAR_STORE)] ? localStorage.getItem(BAR_STORE) : "unplayed";
+  // How strong the category colours are, for all categories: on the bar (and the
+  // menu and notice dots, which match it) and in the "most replayed" graph.
+  // 5% to 100% in 5% steps, set on a page like YouTube's Playback speed.
+  const BAR_STRENGTH_STORE = "ytsb-bar-strength";
+  const GRAPH_STRENGTH_STORE = "ytsb-graph-strength";
+  const clampStrength = (v) => Math.min(1, Math.max(0.05, Math.round(v * 20) / 20));
+  const storedStrength = (key, fallback) => {
+    const v = parseFloat(localStorage.getItem(key));
+    return v >= 0.05 && v <= 1 ? clampStrength(v) : fallback;
+  };
+  let barStrength = storedStrength(BAR_STRENGTH_STORE, 0.5);
+  let graphStrength = storedStrength(GRAPH_STRENGTH_STORE, 0.7);
+  const percent = (v) => Math.round(v * 100) + "%";
   const COUNTDOWN_STORE = "ytsb-countdown";
   let countdown = localStorage.getItem(COUNTDOWN_STORE) !== "false"; // on by default
 
@@ -67,19 +84,26 @@
     for (const [k, d] of Object.entries(CATEGORIES)) {
       const mine = saved[k] || {};
       s[k] = { color: d.color, bar: d.bar, skip: d.skip, manual: false,...(old ? { color: mine.color ?? d.color } : mine) };
+      s[k].graph ??= s[k].bar; // "most replayed" graph colouring: as the bar until chosen separately
     }
     return s;
   }
   const DEFAULTS_VERSION = 2;
 
   // The bar draws colours at 50% over YouTube's track; dots copy that look so they match.
-  const barColor = (c) => `linear-gradient(${c}80, ${c}80), rgba(255, 255, 255, .2)`;
+  const barColor = (c) => {
+    const alpha = Math.round(barStrength * 255).toString(16).padStart(2, "0");
+    return `linear-gradient(${c}${alpha}, ${c}${alpha}), rgba(255, 255, 255, .2)`;
+  };
 
   const settings = loadSettings();
   // Skipped one way or the other: automatically (skip) or with the skip button (manual).
   const skips = (cat) => !!(settings[cat]?.skip || settings[cat]?.manual);
   const SKIP_MODES = { off: "No skip", manual: "Manual skip", auto: "Auto skip" };
   const skipMode = (c) => (c.skip ? "auto" : c.manual ? "manual" : "off");
+  // Where a category's colour shows: the seek bar, the "most replayed" graph above it, both or neither.
+  const SHOW_MODES = { both: "Bar and graph", bar: "Bar only", graph: "Graph only", none: "Hidden" };
+  const showMode = (c) => (c.bar ? (c.graph ? "both" : "bar") : c.graph ? "graph" : "none");
 
   function saveSettings() {
     localStorage.setItem(STORE, JSON.stringify({ ...settings, _v: DEFAULTS_VERSION }));
@@ -161,6 +185,23 @@
     .ytsb-toast[data-pos$=right] { right: 20px; }
     .ytsb-toast[data-pos$=middle] { left: 50%; transform: translateX(-50%); }
     .ytsb-toast .ytsb-dot { margin-right: 8px; }
+    /* Whole-video label (e.g. Exclusive access): bottom left, notice style, only while the controls show. */
+    .ytsb-videolabel { position: absolute; left: 12px; bottom: 80px; z-index: 69; pointer-events: none;
+      transition: opacity .25s, bottom .25s; }
+    .ytp-autohide .ytsb-videolabel, .ad-showing .ytsb-videolabel { opacity: 0; }
+    /* Shown for a few seconds when playback starts, even with the controls hidden. */
+    .ytsb-videolabel.ytsb-flash, .ytp-autohide .ytsb-videolabel.ytsb-flash { opacity: 1; }
+    /* Hidden while the video is held down for 2x, like YouTube's own controls. */
+    .ytsb-holding .ytsb-videolabel, .ytsb-holding .ytsb-videolabel.ytsb-flash { opacity: 0; }
+    .ytsb-videolabel .ytp-speedmaster-user-edu { position: relative; align-items: center;
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14); }
+    .ytsb-has-label:not(.ytp-autohide) .ytsb-toast[data-pos=bottom-left] { bottom: 128px; }
+    /* Segment name as a badge on the thumbnail's top-left corner in YouTube's seek bar hover preview. */
+    .ytsb-hoverlabel { position: absolute; left: 6px; top: 6px; display: inline-flex; align-items: center; gap: 6px;
+      padding: 3px 9px; border-radius: 999px; background: rgba(0, 0, 0, .7); color: #fff;
+      font: 500 12px "YouTube Sans", Roboto, Arial, sans-serif; white-space: nowrap; pointer-events: none; }
+    .ytsb-hoverlabel[hidden] { display: none; }
+    .ytsb-hoverlabel .ytsb-dot { width: 8px; height: 8px; }
     .ytsb-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; }
     /* Category marker in the menu: a short bar when it shows in the seek bar, a small dot when not. Both fill a 24px icon box. */
     .ytsb-mark { display: block; width: 6px; height: 6px; border-radius: 50%; margin: 9px; }
@@ -183,6 +224,77 @@
 
   let videoId = null;
   let segments = [];
+  let videoLabel = null; // the whole-video label, if any
+
+  // Bottom left of the player, in the notice style, shown with the player's
+  // controls (fades out with them). A whole-video sponsor or self-promotion
+  // label reads as "Sponsored video" / "Self-promotion video".
+  function showVideoLabel() {
+    const p = player();
+    if (!p) return;
+    const info =
+      videoLabel &&
+      (VIDEO_LABELS[videoLabel.cat] ||
+        (CATEGORIES[videoLabel.cat] && {
+          name: videoLabel.cat === "sponsor" ? "Sponsored video" : `${CATEGORIES[videoLabel.cat].name} video`,
+        }));
+    p.classList.toggle("ytsb-has-label", !!info); // lets a bottom-left notice move up out of its way
+    let box = p.querySelector(".ytsb-videolabel");
+    if (!info) {
+      box?.remove();
+      return;
+    }
+    if (!box) {
+      box = el(
+        "div",
+        { className: "ytsb-videolabel" },
+        el("div", { className: "ytp-speedmaster-user-edu" }, el("div", { className: "ytp-speedmaster-label" }))
+      );
+      p.append(box);
+    }
+    box.querySelector(".ytp-speedmaster-label").textContent = info.name;
+    flashVideoLabel(); // the label can arrive after playback started
+  }
+
+  // Shown briefly when a video first plays (from the start, or resumed after a
+  // reload), even if the controls are hidden. Once per video per page load.
+  let flashedFor = null;
+  let flashTimer = 0;
+  function flashVideoLabel() {
+    const box = player()?.querySelector(".ytsb-videolabel");
+    const video = mainVideo();
+    if (!box || !video || video.paused || inAd() || flashedFor === videoId) return;
+    flashedFor = videoId;
+    box.classList.add("ytsb-flash");
+    clearTimeout(flashTimer);
+    flashTimer = setTimeout(() => box.classList.remove("ytsb-flash"), 4000);
+  }
+
+  // Holding the left button on the video plays at 2x and YouTube hides its
+  // controls; it marks that nowhere, so a press held over 300 ms (longer than a
+  // click) counts as a hold and hides the label until release.
+  let holdTimer = 0;
+  document.addEventListener(
+    "pointerdown",
+    (e) => {
+      const t = e.target;
+      if (e.button !== 0 || !(t instanceof Element) || !t.closest("#movie_player")) return;
+      if (t.closest(".ytp-chrome-bottom, .ytp-chrome-top, .ytp-popup, .ytsb-skipwrap, .ytsb-toast")) return; // controls, not the video
+      clearTimeout(holdTimer);
+      holdTimer = setTimeout(() => player()?.classList.add("ytsb-holding"), 300);
+    },
+    true
+  );
+  for (const type of ["pointerup", "pointercancel"]) {
+    document.addEventListener(
+      type,
+      () => {
+        clearTimeout(holdTimer);
+        player()?.classList.remove("ytsb-holding");
+      },
+      true
+    );
+  }
 
   function currentVideoId() {
     const u = new URL(location.href);
@@ -191,27 +303,34 @@
 
   async function loadSegments(id) {
     segments = [];
+    videoLabel = null;
     cancelled.clear();
     dismissed.clear();
     drawBar();
+    showVideoLabel();
     try {
       const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(id));
       const prefix = [...new Uint8Array(hash).slice(0, 2)].map((b) => b.toString(16).padStart(2, "0")).join("");
       const query =
-        "?categories=" + encodeURIComponent(JSON.stringify(Object.keys(CATEGORIES))) +
-        "&actionTypes=" + encodeURIComponent('["skip","mute"]');
+        "?categories=" + encodeURIComponent(JSON.stringify([...Object.keys(CATEGORIES), ...Object.keys(VIDEO_LABELS)])) +
+        "&actionTypes=" + encodeURIComponent('["skip","mute","full"]');
       const res = await fetch(API + prefix + query);
       if (!res.ok) return; // 404: no segments for any video with this prefix
       const data = await res.json();
       if (id !== videoId) return; // navigated away meanwhile
-      const video = data.find((v) => v.videoID === id);
-      segments = (video?.segments || []).map((s) => ({
+      const found = (data.find((v) => v.videoID === id)?.segments || []).map((s) => ({
         cat: s.category,
         action: s.actionType,
         start: s.segment[0],
         end: s.segment[1],
-      })).sort((a, b) => a.start - b.start); // the first match while playing is the earliest-starting one
+      }));
+      // "full" labels are about the whole video (no time range): shown as a label, never skipped or drawn.
+      videoLabel = found.find((s) => s.action === "full") || null;
+      segments = found
+        .filter((s) => s.action !== "full" && CATEGORIES[s.cat])
+        .sort((a, b) => a.start - b.start); // the first match while playing is the earliest-starting one
       drawBar();
+      showVideoLabel();
     } catch (e) {
       console.warn("[YouTube SponsorBlock]", e);
     }
@@ -233,6 +352,13 @@
   // percentages of the whole bar mapped into each chapter piece.
   let strips = [];
 
+  // Where segments overlap, the one shown on top (on the bar and in the hover
+  // label) is the one that acts there: auto skip (it fires by itself, with its
+  // countdown) over manual skip (a button) over the rest, and within a rank the
+  // earliest-starting, which is acted on first. Sort comparator: topmost first.
+  const rank = (s) => (settings[s.cat].skip ? 2 : settings[s.cat].manual ? 1 : 0);
+  const onTop = (a, b) => rank(b) - rank(a) || a.start - b.start;
+
   function drawBar() {
     for (const strip of strips) strip.remove();
     strips = [];
@@ -241,17 +367,14 @@
     if (!video || !progress || inAd() || !(video.duration > 0) || barMode === "off") return;
     const barRect = progress.getBoundingClientRect();
     if (!barRect.width) return;
-    // Where segments overlap, the bar shows on top the one that acts there:
-    // auto skip (it fires by itself, with its countdown) over manual skip (a
-    // button) over the rest, and within a rank the earliest-starting, which is
-    // the one acted on first.
-    const rank = (s) => (settings[s.cat].skip ? 2 : settings[s.cat].manual ? 1 : 0);
-    const shown = segments.filter((s) => settings[s.cat]?.bar).sort((a, b) => rank(a) - rank(b) || b.start - a.start);
+    // Drawn bottom to top, so the topmost (see onTop) is drawn last.
+    const shown = segments.filter((s) => settings[s.cat]?.bar).sort((a, b) => -onTop(a, b));
     for (const list of progress.querySelectorAll(".ytp-progress-list")) {
       const r = list.getBoundingClientRect();
       const ch = { start: ((r.left - barRect.left) / barRect.width) * 100, width: (r.width / barRect.width) * 100 };
       if (!(ch.width > 0)) continue;
       const strip = el("ul", { className: "ytsb-strip" });
+      strip.style.opacity = barStrength;
       for (const s of shown) {
         const start = Math.max((s.start / video.duration) * 100, ch.start);
         const end = Math.min((s.end / video.duration) * 100, ch.start + ch.width);
@@ -270,6 +393,79 @@
     }
     applyClip(video);
     watchRed(progress);
+    drawHeatMap(video);
+  }
+
+  // ---- "Most replayed" graph above the bar (YouTube's heat map): over each
+  // segment shown in the bar, the curve is redrawn in the segment's colour with
+  // a fill that fades from the colour at the top to clear at the bottom, like
+  // YouTube's own white one. YouTube draws one SVG per chapter (viewBox
+  // 1000 x 100, stretched), so segments are mapped into each chapter like the bar.
+
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  function svgEl(tag, attrs = {}, ...children) {
+    const e = document.createElementNS(SVG_NS, tag);
+    for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+    e.append(...children);
+    return e;
+  }
+  let heatId = 0;
+
+  function drawHeatMap(video) {
+    const map = document.querySelector("#movie_player .ytp-heat-map-container");
+    if (!map) return;
+    map.querySelectorAll(".ytsb-heat").forEach((g) => g.remove());
+    map._ytsbCurve = map.querySelector("path.ytp-modern-heat-map")?.getAttribute("d") || "";
+    const mapRect = map.getBoundingClientRect();
+    if (barMode === "off" || inAd() || !(video.duration > 0) || !mapRect.width) return;
+    const shown = segments.filter((s) => settings[s.cat]?.graph).sort((a, b) => -onTop(a, b)); // topmost drawn last
+    for (const chapter of map.querySelectorAll(".ytp-heat-map-chapter")) {
+      const svg = chapter.querySelector("svg");
+      const d = svg?.querySelector("path.ytp-modern-heat-map")?.getAttribute("d");
+      if (!d) continue;
+      const r = chapter.getBoundingClientRect();
+      const ch = { start: ((r.left - mapRect.left) / mapRect.width) * 100, width: (r.width / mapRect.width) * 100 };
+      if (!(ch.width > 0)) continue;
+      const defs = svgEl("defs");
+      const group = svgEl("g", { class: "ytsb-heat" }, defs);
+      for (const s of shown) {
+        const start = Math.max((s.start / video.duration) * 100, ch.start);
+        const end = Math.min((s.end / video.duration) * 100, ch.start + ch.width);
+        if (end <= start) continue;
+        const id = "ytsb-heat-" + ++heatId;
+        const color = settings[s.cat].color;
+        const x = ((start - ch.start) / ch.width) * 1000;
+        defs.append(
+          svgEl("clipPath", { id: id + "-clip" }, svgEl("rect", { x, y: -10, width: ((end - start) / ch.width) * 1000, height: 120 })),
+          svgEl(
+            "linearGradient",
+            { id: id + "-fill", x1: 0, x2: 0, y1: 0, y2: 1 },
+            svgEl("stop", { offset: 0, "stop-color": color, "stop-opacity": graphStrength }),
+            svgEl("stop", { offset: 1, "stop-color": color, "stop-opacity": 0 })
+          )
+        );
+        group.append(
+          svgEl("path", {
+            d,
+            fill: `url(#${id}-fill)`,
+            stroke: color,
+            "stroke-opacity": Math.min(1, graphStrength + 0.3), // the line stays a step stronger than the fill (full at 70%)
+            "stroke-width": "2px",
+            "clip-path": `url(#${id}-clip)`,
+          })
+        );
+      }
+      if (group.childNodes.length > 1) svg.append(group);
+    }
+  }
+
+  // The graph is built after the bar (and rebuilt by YouTube): draw again when its curve changes.
+  function checkHeatMap() {
+    const map = document.querySelector("#movie_player .ytp-heat-map-container");
+    const video = mainVideo();
+    if (!map || !video) return;
+    const curve = map.querySelector("path.ytp-modern-heat-map")?.getAttribute("d") || "";
+    if (curve !== map._ytsbCurve) drawHeatMap(video);
   }
 
   // Re-clip whenever YouTube moves its red bar (playback, drag, click-to-seek).
@@ -803,6 +999,20 @@
     return svg;
   }
 
+  // A "most replayed" style graph: a filled curve on a base line.
+  function graphIcon() {
+    const svg = document.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("width", "24");
+    svg.setAttribute("height", "24");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    const path = document.createElementNS(SVG_NS, "path");
+    path.setAttribute("d", "M2 19h20v2H2ZM2 17c3 0 4-9 7-9s3 5 6 5 3-6 7-6v10H2Z");
+    path.setAttribute("fill", "white");
+    svg.append(path);
+    return svg;
+  }
+
   // A seek bar with its scrubber dot.
   function seekBarIcon() {
     const NS = "http://www.w3.org/2000/svg";
@@ -826,8 +1036,7 @@
 
   function summary(c) {
     if (c.skip || c.manual) return SKIP_MODES[skipMode(c)];
-    if (c.bar) return "Show in bar";
-    return "Off";
+    return showMode(c) === "none" ? "Off" : SHOW_MODES[showMode(c)];
   }
 
   // ---- Panel navigation, copying what YouTube does for its own sub-menus:
@@ -873,10 +1082,135 @@
     });
   }
 
+  // The choice pages: [options, current choice, what picking one does], by view
+  // (or by sub for a category's own choices, which get the category).
+  const CHOICES = {
+    skip: (cat) => [
+      SKIP_MODES,
+      skipMode(settings[cat]),
+      (k) => {
+        settings[cat].skip = k === "auto";
+        settings[cat].manual = k === "manual";
+        saveSettings();
+        drawBar();
+      },
+    ],
+    show: (cat) => [
+      SHOW_MODES,
+      showMode(settings[cat]),
+      (k) => {
+        settings[cat].bar = k === "both" || k === "bar";
+        settings[cat].graph = k === "both" || k === "graph";
+        saveSettings();
+        drawBar();
+      },
+    ],
+    position: () => [
+      POSITIONS,
+      position,
+      (k) => {
+        position = k;
+        localStorage.setItem(POSITION_STORE, k);
+        showToast(settings.sponsor.color, "Preview");
+      },
+    ],
+    seekbar: () => [
+      BAR_MODES,
+      barMode,
+      (k) => {
+        barMode = k;
+        localStorage.setItem(BAR_STORE, k);
+        drawBar();
+      },
+    ],
+  };
+
+  // The colour strength pages: [current, set, default].
+  const STRENGTH_PAGES = {
+    barstrength: () => [
+      barStrength,
+      (v) => {
+        barStrength = v;
+        localStorage.setItem(BAR_STRENGTH_STORE, v);
+        drawBar();
+      },
+      0.5,
+    ],
+    graphstrength: () => [
+      graphStrength,
+      (v) => {
+        graphStrength = v;
+        localStorage.setItem(GRAPH_STRENGTH_STORE, v);
+        drawBar(); // redraws the graph too
+      },
+      0.7,
+    ],
+  };
+
+  // A page built from YouTube's Playback speed parts (so it looks and behaves
+  // like it): the value, a slider with - and + (5% steps), and preset chips,
+  // the default one labelled like YouTube's "Normal".
+  function strengthPanel(current, set, fallback) {
+    const value = el("span", {}, percent(current));
+    const sliderText = el("p", { className: "ytp-speedslider-text" }, percent(current));
+    const slider = el("input", {
+      className: "ytp-input-slider ytp-speedslider ytp-varispeed-input-slider",
+      type: "range",
+      min: "0.05",
+      max: "1",
+      step: "0.05",
+      "aria-label": "Colour strength",
+    });
+    const apply = (v) => {
+      v = clampStrength(v);
+      set(v);
+      slider.value = v;
+      slider.style.setProperty("--yt-slider-shape-gradient-percent", ((v - 0.05) / 0.95) * 100 + "%");
+      value.textContent = sliderText.textContent = percent(v);
+    };
+    slider.addEventListener("input", () => apply(+slider.value));
+    const stepButton = (delta) => {
+      const b = el(
+        "button",
+        {
+          className: "ytp-button ytp-variable-speed-panel-button ytp-variable-speed-panel-increment-button ytsb-act",
+          "aria-label": `${delta < 0 ? "Decrease" : "Increase"} strength 5%`,
+        },
+        el("span", {}, delta < 0 ? "-" : "+")
+      );
+      b._ytsbActivate = () => apply(+slider.value + delta);
+      return b;
+    };
+    const chips = [0.25, 0.5, 0.7, 1].map((v) => {
+      const b = el("button", { className: "ytp-button ytp-variable-speed-panel-preset-button ytp-variable-speed-panel-button ytsb-act" }, el("span", {}, percent(v)));
+      b._ytsbActivate = () => apply(v);
+      return el(
+        "div",
+        { className: "ytp-variable-speed-panel-preset-button-wrapper" },
+        b,
+        ...(v === fallback ? [el("div", { className: "ytp-variable-speed-panel-preset-button-label-text" }, "Default")] : [])
+      );
+    });
+    apply(current);
+    return el(
+      "div",
+      { className: "ytp-variable-speed-panel-content" },
+      el("div", { className: "ytp-speed-display-container" }, el("div", { className: "ytp-variable-speed-panel-display" }, value)),
+      el(
+        "div",
+        { className: "ytp-variable-speed-panel-slider-container" },
+        stepButton(-0.05),
+        el("div", { className: "ytp-input-slider-section" }, el("div", { className: "ytp-speedslider-indicator-container" }, sliderText), slider),
+        stepButton(0.05)
+      ),
+      el("div", { className: "ytp-variable-speed-panel-chips" }, ...chips)
+    );
+  }
+
   // view: null for the category list, a category key for its options,
-  // "skip:<category>" for its skip choice, or "position" / "seekbar".
+  // "skip:<category>" / "show:<category>" for its choices, or "position" / "seekbar".
   function showPanel(menu, view, forward = true) {
-    const skipCat = view?.startsWith("skip:") ? view.slice(5) : null;
+    const [sub, subCat] = view?.includes(":") ? view.split(":") : [];
     if (menu.classList.contains("ytp-popup-animating")) return;
     const content = menu.querySelector(".ytp-popup-content");
     const from = menu.querySelector(".ytsb-panel") || mainPanel(menu);
@@ -891,12 +1225,27 @@
       el(
         "span",
         { className: "ytp-panel-title", role: "heading", "aria-level": "2" },
-        view === "position" ? "Notification position" : view === "seekbar" ? "Seek bar" : skipCat ? "Skip" : view ? CATEGORIES[view].name : "SponsorBlock"
+        view === "position"
+          ? "Notification position"
+          : view === "seekbar"
+            ? "Seek bar"
+            : view === "barstrength"
+              ? "Bar colour strength"
+              : view === "graphstrength"
+                ? "Graph colour strength"
+            : sub === "skip"
+              ? "Skip"
+              : sub === "show"
+                ? "Show"
+                : view
+                  ? CATEGORIES[view].name
+                  : "SponsorBlock"
       )
     );
     header.style.cursor = "pointer";
-    header._ytsbActivate = () => (skipCat ? showPanel(menu, skipCat, false) : view ? showPanel(menu, null, false) : backToMain(menu));
+    header._ytsbActivate = () => (subCat ? showPanel(menu, subCat, false) : view ? showPanel(menu, null, false) : backToMain(menu));
     const list = el("div", { className: "ytp-panel-menu", role: "menu" });
+    let body = list; // a strength page has its own body instead of menu rows
 
     if (!view) {
       list.append(
@@ -908,6 +1257,20 @@
           onclick: () => showPanel(menu, "position"),
         }),
         menuRow({ label: "Seek bar", icon: seekBarIcon(), content: BAR_MODES[barMode], popup: true, onclick: () => showPanel(menu, "seekbar") }),
+        menuRow({
+          label: "Bar colour strength",
+          icon: seekBarIcon(),
+          content: percent(barStrength),
+          popup: true,
+          onclick: () => showPanel(menu, "barstrength"),
+        }),
+        menuRow({
+          label: "Graph colour strength",
+          icon: graphIcon(),
+          content: percent(graphStrength),
+          popup: true,
+          onclick: () => showPanel(menu, "graphstrength"),
+        }),
         menuRow({
           label: "Countdown before Auto skip",
           icon: timerIcon(),
@@ -926,40 +1289,12 @@
           menuRow({ label: d.name, icon: marker(settings[k]), content: summary(settings[k]), popup: true, onclick: () => showPanel(menu, k) })
         );
       }
-    } else if (view === "position" || view === "seekbar" || skipCat) {
+    } else if (STRENGTH_PAGES[view]) {
+      body = strengthPanel(...STRENGTH_PAGES[view]());
+    } else if (CHOICES[sub || view]) {
       // Radio rows like Quality's, but picking one stays on this page so you
-      // can try the options: a corner previews the notice, a seek bar mode
-      // redraws the bar.
-      const [options, current, pick] = skipCat
-        ? [
-            SKIP_MODES,
-            skipMode(settings[skipCat]),
-            (k) => {
-              settings[skipCat].skip = k === "auto";
-              settings[skipCat].manual = k === "manual";
-              saveSettings();
-              drawBar();
-            },
-          ]
-        : view === "position"
-          ? [
-              POSITIONS,
-              position,
-              (k) => {
-                position = k;
-                localStorage.setItem(POSITION_STORE, k);
-                showToast(settings.sponsor.color, "Preview");
-              },
-            ]
-          : [
-              BAR_MODES,
-              barMode,
-              (k) => {
-                barMode = k;
-                localStorage.setItem(BAR_STORE, k);
-                drawBar();
-              },
-            ];
+      // can try the options: a corner previews the notice, the bar and graph redraw.
+      const [options, current, pick] = CHOICES[sub || view](subCat);
       for (const [k, label] of Object.entries(options)) {
         list.append(
           menuRow({
@@ -975,19 +1310,6 @@
       }
     } else {
       const c = settings[view];
-      const toggle = (key, label) =>
-        menuRow({
-          label,
-          role: "menuitemcheckbox",
-          checked: c[key],
-          content: el("div", { className: "ytp-menuitem-toggle-checkbox" }),
-          onclick: (r) => {
-            c[key] = !c[key];
-            r.setAttribute("aria-checked", String(c[key]));
-            saveSettings();
-            drawBar();
-          },
-        });
       const picker = el("input", {
         type: "color",
         value: c.color,
@@ -1002,12 +1324,12 @@
       });
       list.append(
         menuRow({ label: "Skip", content: SKIP_MODES[skipMode(c)], popup: true, onclick: () => showPanel(menu, "skip:" + view) }),
-        toggle("bar", "Show in seek bar"),
+        menuRow({ label: "Show", content: SHOW_MODES[showMode(c)], popup: true, onclick: () => showPanel(menu, "show:" + view) }),
         menuRow({ label: "Colour", content: picker, onclick: () => picker.click() })
       );
     }
 
-    const panel = el("div", { className: "ytp-panel ytsb-panel" }, header, list);
+    const panel = el("div", { className: "ytp-panel ytsb-panel" }, header, body);
     panel.addEventListener("click", (e) => e.stopPropagation());
     panel.classList.add(forward ? "ytp-panel-animate-forward" : "ytp-panel-animate-back"); // off-screen until the slide
     content.append(panel);
@@ -1050,6 +1372,52 @@
     updateItemCount(menu);
   }
 
+  // ==================== SEEK BAR HOVER LABEL ====================
+  // In YouTube's hover preview over the seek bar, a badge on the thumbnail's
+  // top-left corner names the segment there, with its colour dot, for when the
+  // colour alone doesn't say which category it is. Reads the time YouTube shows
+  // in the pill under the thumbnail, so it always matches the preview.
+
+  let hoverFrame = 0;
+
+  function updateHoverLabel() {
+    hoverFrame = 0;
+    checkHeatMap(); // the graph shows while hovering the bar, so this is when it needs colouring
+    const preview = document.querySelector("#movie_player .ytp-tooltip.ytp-preview");
+    const pill = preview?.querySelector(".ytp-tooltip-progress-bar-pill");
+    const thumb = preview?.querySelector(".ytp-tooltip-bg");
+    if (!pill || !thumb) return;
+    const stamp = pill.querySelector(".ytp-tooltip-progress-bar-pill-time-stamp")?.textContent.trim() || "";
+    const t = stamp.split(":").reduce((sum, part) => sum * 60 + parseFloat(part), 0); // "1:02:03" -> 3723
+    const seg =
+      barMode === "off" || !stamp
+        ? null
+        : segments.filter((s) => (settings[s.cat]?.bar || settings[s.cat]?.graph) && t >= s.start && t < s.end).sort(onTop)[0];
+    let label = thumb.querySelector(".ytsb-hoverlabel");
+    if (!seg) {
+      if (label) label.hidden = true;
+      return;
+    }
+    if (!label) {
+      label = el("span", { className: "ytsb-hoverlabel" }, el("span", { className: "ytsb-dot" }), el("span"));
+      thumb.append(label);
+    }
+    label.hidden = false;
+    label.firstChild.style.background = barColor(settings[seg.cat].color);
+    label.lastChild.textContent = CATEGORIES[seg.cat].name;
+  }
+
+  // After YouTube's own handler has updated the preview for this mouse position.
+  document.addEventListener(
+    "mousemove",
+    (e) => {
+      if (!hoverFrame && e.target instanceof Element && e.target.closest(".ytp-progress-bar-container")) {
+        hoverFrame = requestAnimationFrame(updateHoverLabel);
+      }
+    },
+    true
+  );
+
   // ==================== WIRING ====================
 
   const onVideo = (type, fn) =>
@@ -1062,6 +1430,7 @@
   onVideo("durationchange", drawBar);
   onVideo("playing", () => {
     if (!raf) loop();
+    flashVideoLabel();
   });
   onVideo("timeupdate", () => {
     // Also picks up the video when this script started after it loaded:
