@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube SponsorBlock
 // @namespace    https://github.com/zex0s
-// @version      1.8.7
+// @version      1.8.8
 // @description  Skips sponsors and other segments using SponsorBlock data, automatically or with a skip button, colours them on the progress bar and shows a notice when it skips. Settings are in the player settings menu.
 // @match        https://www.youtube.com/*
 // @grant        none
@@ -18,7 +18,7 @@
   "use strict";
 
   const API = "https://sponsor.ajay.app/api/skipSegments/";
-  const VERSION = "1.8.7"; // keep in step with @version above (shown at the bottom of the menu)
+  const VERSION = "1.8.8"; // keep in step with @version above (shown at the bottom of the menu)
   const CATEGORIES = {
     // Defaults for a new user. skip: auto skip; manual: skip button; bar/graph: where the
     // colour shows; endCountdown: off, last5 or whole. Notices are on for all of them unless
@@ -927,7 +927,10 @@
       clearTimeout(sectionRetry);
       sectionRetry = setTimeout(() => {
         const v = mainVideo();
-        if (v && !inAd()) updateSectionNotice(v, v.currentTime);
+        if (v && !inAd()) {
+          updateSectionNotice(v, v.currentTime);
+          updateSkipButton(v.currentTime);
+        }
       }, noticeBusyUntil - Date.now() + 50);
       return;
     }
@@ -982,19 +985,20 @@
       // Auto skip only when playback runs into the section from its start. Landing in the
       // middle (a click on the bar, a key, resuming there) makes it a manual skip for this pass,
       // as if its auto skip were cancelled: skip button, and its countdown to end.
-      const fromStart = last === null ? t - s.start < 0.5 : last < s.start && t - last <= 2 * video.playbackRate;
+      // Landing right at its start (a skip ending there, a click on its edge) counts as entering.
+      const fromStart = t - s.start < 0.5 || (last !== null && last < s.start && t - last <= 2 * video.playbackRate);
       if (!fromStart) {
         cancelled.add(s);
         landed.add(s);
         continue;
       }
       // Overlapping auto skip segments go in one jump, so one notice and no second skip right after.
-      skipTo(s, chainEnd(s, isAuto), "auto");
+      skipTo(s, chainEnd(s, isAuto, true), "auto");
       return;
     }
-    updateSkipButton(t);
     updateCountdown(video, t);
     updateSectionNotice(video, t);
+    updateSkipButton(t); // after the notices: it gives way to a countdown to end that's showing
     if (muting && !mutedState) {
       mutedState = { wasMuted: video.muted };
       video.muted = true;
@@ -1022,15 +1026,17 @@
   // Any segment that is skipped one way or the other.
   const isSkippable = (s) => s.action === "skip" && (settings[s.cat]?.skip || settings[s.cat]?.manual);
 
-  // Where seg runs into other segments matching pred (overlapping, or chained
-  // one into the next), the end of the whole run: a skip lands past all of
-  // them at once instead of inside the next one.
-  function chainEnd(seg, pred) {
+  // Where seg overlaps other segments matching pred, the end of the whole run: a skip lands
+  // past all of them at once instead of inside the next one. With touching, also through
+  // segments that start right where one ends (auto skips: one jump, one notice). Without it
+  // a section that merely follows (a preview right after a sponsor) is left to its own
+  // setting: the skip lands at its start.
+  function chainEnd(seg, pred, touching = false) {
     let end = seg.end;
     for (let grew = true; grew; ) {
       grew = false;
       for (const s of segments) {
-        if (pred(s) && s.start <= end && s.end > end) {
+        if (pred(s) && s.start < end + (touching ? 0.1 : -0.1) && s.end > end) {
           end = s.end;
           grew = true;
         }
@@ -1046,7 +1052,15 @@
     // section notice names), so a sponsor made manual by landing in it beats self-promotion.
     const here = buttonsAt(t);
     if (dismissed.size && (here.length !== dismissed.size || here.some((s) => !dismissed.has(s)))) dismissed.clear();
-    const seg = here.filter((s) => !dismissed.has(s)).sort(onTop)[0] || null;
+    let seg = here.filter((s) => !dismissed.has(s)).sort(onTop)[0] || null;
+    // In a section's last 5 seconds its countdown to end takes the button's place (clicking it
+    // still skips), but only while that countdown is actually on screen: with the countdown off,
+    // notices off, or another notice up first, the button stays, so there's always one to click.
+    const rate = mainVideo()?.playbackRate || 1;
+    const endsInShown =
+      toastKind === "section" && sectionSeg === seg && sectionText.includes(" ends in ") &&
+      !!p.querySelector(".ytsb-toast.ytsb-show");
+    if (seg && endsInShown && (seg.end - t) / rate <= COUNTDOWN_SECONDS) seg = null;
     p.classList.toggle("ytsb-has-skip", !!seg); // lets a bottom-right notice move up out of its way
     let wrap = p.querySelector(".ytsb-skipwrap");
     if (seg && seg === buttonSeg && wrap?._skipHover) skipTip(wrap, t);
@@ -2174,7 +2188,10 @@
     // further ticks come while paused.
     sectionSeg = lengthShownFor = null;
     const video = mainVideo();
-    if (video && !inAd()) updateSectionNotice(video, video.currentTime);
+    if (video && !inAd()) {
+      updateSectionNotice(video, video.currentTime);
+      updateSkipButton(video.currentTime);
+    }
   });
   // Chapter pieces move when the player resizes (window, theatre, fullscreen).
   let resizeTimer = 0;
