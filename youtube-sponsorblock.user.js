@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube SponsorBlock
 // @namespace    https://github.com/zex0s
-// @version      1.9.0
+// @version      1.9.1
 // @description  Skips sponsors and other segments using SponsorBlock data, automatically or with a skip button, colours them on the progress bar and shows a notice when it skips. Settings are in the player settings menu.
 // @match        https://www.youtube.com/*
 // @grant        none
@@ -18,7 +18,7 @@
   "use strict";
 
   const API = "https://sponsor.ajay.app/api/skipSegments/";
-  const VERSION = "1.9.0"; // keep in step with @version above (shown at the bottom of the menu)
+  const VERSION = "1.9.1"; // keep in step with @version above (shown at the bottom of the menu)
   const CATEGORIES = {
     // Defaults for a new user. skip: auto skip; manual: skip button; bar/graph: where the
     // colour shows; endCountdown: off, last5 or whole. Notices are on for all of them unless
@@ -182,7 +182,8 @@
        can't touch their animation); on hover the countdown rolls up and out, Cancel rolls in. */
     :is(.ytsb-toast, .ytsb-videolabel) .ytsb-labels { display: grid; overflow: hidden; }
     :is(.ytsb-toast, .ytsb-videolabel) .ytsb-labels > span { grid-area: 1 / 1; white-space: nowrap; transition: transform .25s ease, opacity .25s ease, color .25s; }
-    :is(.ytsb-toast, .ytsb-videolabel) .ytsb-cancel { transform: translateY(100%); opacity: 0; }
+    /* The rolled-in action is centred in the text's space (between the dot and the icon on a notice). */
+    :is(.ytsb-toast, .ytsb-videolabel) .ytsb-cancel { justify-self: center; transform: translateY(100%); opacity: 0; }
     :is(.ytsb-toast, .ytsb-videolabel) .ytp-speedmaster-user-edu { transition: background-color .25s; }
     .ytsb-toast .ytp-speedmaster-icon { transition: color .25s; }
     /* A notice with an action (cancel auto skip, undo skip, skip this section) is a button: hover fades it
@@ -204,6 +205,15 @@
     .ytsb-toast[data-pos=bottom-right] { right: max(20px, var(--ytsb-wm, 0px)); }
     .ytsb-toast[data-pos$=middle] { left: 50%; transform: translateX(-50%); }
     .ytsb-toast .ytsb-dot { margin-right: 8px; }
+    /* The x of a dismissable notice: no room until hovered, then grows in at the left. */
+    .ytsb-tdwrap { display: flex; align-items: center; flex: none; width: 0; overflow: hidden; transition: width .25s ease; }
+    .ytsb-toast.ytsb-dismissable .ytsb-hover .ytsb-tdwrap { width: 32px; }
+    .ytsb-tdismiss { display: flex; align-items: center; justify-content: center; flex: none; width: 26px; height: 26px;
+      padding: 0; border: none; border-radius: 50%; cursor: pointer; background: transparent; color: inherit;
+      opacity: 0; transform: scale(.6); transition: opacity .2s, transform .25s ease, background-color .1s; }
+    .ytsb-toast.ytsb-dismissable .ytsb-hover .ytsb-tdismiss { opacity: 1; transform: none; }
+    .ytsb-tdismiss:hover { background: rgba(0, 0, 0, .12); }
+    .ytsb-tdismiss svg { width: 16px; height: 16px; fill: currentColor; }
     /* Whole-video label (e.g. Exclusive access): bottom left, notice style, only while the controls show. */
     .ytsb-videolabel { position: absolute; left: 12px; bottom: 80px; z-index: 69; pointer-events: none;
       transition: opacity .25s, bottom .25s; }
@@ -216,9 +226,7 @@
     .ytsb-label-off .ytsb-videolabel, .ytsb-label-off .ytsb-videolabel.ytsb-flash { opacity: 0; }
     /* Dismissed (hover rolls in "Dismiss", a click hides it): gone for this video, back when the
        menu switch is turned off and on again. */
-    .ytsb-videolabel.ytsb-dismissed { opacity: 0 !important; }
-    .ytsb-videolabel .ytsb-cancel { justify-self: center; } /* "Dismiss" centred in the tag's width */
-    .ytsb-videolabel .ytp-speedmaster-user-edu { position: relative; align-items: center; pointer-events: auto; cursor: pointer;
+    .ytsb-videolabel.ytsb-dismissed { opacity: 0 !important; }    .ytsb-videolabel .ytp-speedmaster-user-edu { position: relative; align-items: center; pointer-events: auto; cursor: pointer;
       box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14); }
     /* Clickable only while it shows. */
     :is(.ytp-autohide, .ad-showing, .ytsb-holding, .ytsb-label-off) .ytsb-videolabel:not(.ytsb-flash) .ytp-speedmaster-user-edu,
@@ -943,6 +951,7 @@
   }
 
   let sectionSeg = null;
+  let endsInDismissed = null; // the section whose whole-section countdown was dismissed (x)
   let sectionText = "";
   let lengthShownFor = null;
   let lengthUntil = 0; // when the length notice for lengthShownFor ends
@@ -955,6 +964,7 @@
       sectionText = "";
       lengthShownFor = null; // coming back into a section shows its length again
     }
+    if (endsInDismissed && s !== endsInDismissed) endsInDismissed = null; // left it: back next time
     if (!s || position === "off" || countdownText) return;
     if (Date.now() < noticeBusyUntil) {
       // Another notice first. Look again when it ends: while paused nothing else would.
@@ -977,13 +987,31 @@
     const left = (s.end - t) / video.playbackRate; // real seconds
     const mode = c.endCountdown || "off";
     if (mode === "whole" || (mode === "last5" && left <= COUNTDOWN_SECONDS)) {
+      if (endsInDismissed === s) return; // dismissed (x) for this pass through the section
       const text = `${name} ends in ${clock(Math.ceil(left))}`;
       if (text !== sectionText) {
         sectionText = text;
         const total = mode === "whole" ? (s.end - s.start) / video.playbackRate : COUNTDOWN_SECONDS;
-        showToast(c.color, text, { remainingMs: left * 1000, totalMs: total * 1000, action: skipAction, kind: "section" });
+        showToast(c.color, text, {
+          visibleMs: 2 ** 31 - 1, // up until the section ends, paused or not (leaving it hides it)
+          remainingMs: left * 1000,
+          totalMs: total * 1000,
+          action: skipAction,
+          kind: "section",
+          // Only the whole-section countdown can be dismissed, like the skip button: x on hover.
+          dismiss: mode === "whole" ? () => {
+            endsInDismissed = s;
+            hideToast();
+          } : null,
+        });
+        if (video.paused) toastFillPause(true);
       }
       return;
+    }
+    // Its countdown was turned off while up: take it down (it no longer times out by itself).
+    if (toastKind === "section" && sectionText.includes(" ends in ")) {
+      hideToast();
+      sectionText = "";
     }
     const min = lengthNotice === "off" ? Infinity : parseInt(lengthNotice.slice(1), 10);
     if (lengthShownFor !== s && s.end - s.start >= min) {
@@ -1250,7 +1278,8 @@
       tooltip.style.top = Math.min(Math.max(b.top - r.top + b.height / 2 - h / 2, 12), r.height - h - 12) + "px";
     } else {
       tooltip.style.left = Math.min(Math.max(b.left - r.left + b.width / 2 - w / 2, 12), r.width - w - 12) + "px";
-      tooltip.style.top = b.top - r.top - h - 12 + "px";
+      const above = b.top - r.top - h - 12;
+      tooltip.style.top = (above >= 8 ? above : b.bottom - r.top + 12) + "px"; // below it, at the top of the player
     }
     tooltip.removeAttribute("aria-hidden");
   }
@@ -1312,6 +1341,23 @@
   // the action a click runs, if any: { label shown on hover, run }.
   let toastKind = null;
   let toastAction = null;
+  let toastDismiss = null; // what its x does, for a notice that has one
+
+  // While the video is paused, a countdown's timer fill stops with it (and carries on on play).
+  function toastFillPause(paused) {
+    const fill = player()?.querySelector(".ytsb-toast .ytsb-fill");
+    for (const a of fill?.getAnimations() ?? []) paused ? a.pause() : a.play();
+  }
+
+  function closeIcon() {
+    const NS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    const path = document.createElementNS(NS, "path");
+    path.setAttribute("d", "M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12Z");
+    svg.append(path);
+    return svg;
+  }
   let noticeBusyUntil = 0; // until then a one-off or countdown notice is showing: section notices wait
 
   // Shown for visibleMs (the Notification length setting). The timer fill covers what has passed
@@ -1319,7 +1365,7 @@
   function showToast(
     color,
     text,
-    { visibleMs = noticeSeconds * 1000, remainingMs = visibleMs, totalMs = remainingMs, action = null, kind = null, bar = true } = {}
+    { visibleMs = noticeSeconds * 1000, remainingMs = visibleMs, totalMs = remainingMs, action = null, kind = null, bar = true, dismiss = null } = {}
   ) {
     const p = player();
     if (!p) return;
@@ -1336,6 +1382,12 @@
           "div",
           { className: "ytp-speedmaster-user-edu ytp-speedmaster-has-icon" },
           el("div", { className: "ytsb-fill" }),
+          // Dismiss (x), for the notices that have one: grows in at the left on hover, like the skip button's.
+          el(
+            "div",
+            { className: "ytsb-tdwrap" },
+            el("button", { className: "ytsb-tdismiss ytsb-act", type: "button", "aria-label": "Dismiss" }, closeIcon())
+          ),
           el("span", { className: "ytsb-dot" }),
           // Both texts share one grid cell, so swapping them on hover keeps the bubble's width.
           el(
@@ -1350,6 +1402,13 @@
       const pill = toast.firstChild;
       pill.classList.add("ytsb-act");
       pill._ytsbActivate = () => toastAction?.run();
+      const close = pill.querySelector(".ytsb-tdismiss");
+      close._ytsbActivate = () => {
+        hideTooltip();
+        toastDismiss?.();
+      };
+      close.addEventListener("mouseenter", () => showTooltip(close, "Dismiss"));
+      close.addEventListener("mouseleave", hideTooltip);
       pill.addEventListener("pointerenter", () => pill.classList.add("ytsb-hover"));
       pill.addEventListener("pointerleave", () => pill.classList.remove("ytsb-hover"));
       // Keep presses away from the player: a press there pauses, a hold plays at 2x.
@@ -1360,7 +1419,9 @@
     }
     // Set, never cleared and re-added: each countdown tick leaves the hover state alone, so it can't flash.
     toast.classList.toggle("ytsb-clickable", !!action);
+    toast.classList.toggle("ytsb-dismissable", !!dismiss);
     toastAction = action;
+    toastDismiss = dismiss;
     toastKind = kind;
     const actionLabel = toast.querySelector(".ytsb-cancel");
     if (action && actionLabel.textContent !== action.label) actionLabel.textContent = action.label;
@@ -1397,8 +1458,9 @@
   function hideToast() {
     clearTimeout(toastTimer);
     const toast = player()?.querySelector(".ytsb-toast");
-    toast?.classList.remove("ytsb-show", "ytsb-clickable");
+    toast?.classList.remove("ytsb-show", "ytsb-clickable", "ytsb-dismissable");
     toastAction = null;
+    toastDismiss = null;
     toastKind = null;
     toast?.firstChild.classList.remove("ytsb-hover");
   }
@@ -2252,7 +2314,9 @@
   onVideo("playing", () => {
     if (!raf) loop();
     flashVideoLabel();
+    toastFillPause(false);
   });
+  onVideo("pause", () => toastKind === "section" && toastFillPause(true)); // the countdown to end stays, stopped
   onVideo("timeupdate", () => {
     // Also picks up the video when this script started after it loaded:
     // wBlock (Safari) injects scripts asynchronously, so "document-start" can
