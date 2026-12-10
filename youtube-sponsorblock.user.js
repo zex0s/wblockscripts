@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube SponsorBlock
 // @namespace    https://github.com/zex0s
-// @version      1.8.2
+// @version      1.8.3
 // @description  Skips sponsors and other segments using SponsorBlock data, automatically or with a skip button, colours them on the progress bar and shows a notice when it skips. Settings are in the player settings menu.
 // @match        https://www.youtube.com/*
 // @grant        none
@@ -18,6 +18,7 @@
   "use strict";
 
   const API = "https://sponsor.ajay.app/api/skipSegments/";
+  const VERSION = "1.8.3"; // keep in step with @version above (shown at the bottom of the menu)
   const CATEGORIES = {
     // Defaults: sponsors skipped and shown; self-promo, endcards and previews
     // shown in the bar only; the rest off. Notices are on for all of them unless
@@ -227,6 +228,14 @@
     .ytsb-stat > * { opacity: 1 !important; }
     .ytsb-stat .ytp-menuitem-label { color: #fff !important; }
     .ytsb-stat .ytp-menuitem-content { color: rgba(255, 255, 255, .7) !important; }
+    /* Settings code: monospace in the value colour; as a text field it keeps exactly that look,
+       with only a faint underline to show it can be typed in. */
+    .ytsb-code { font: 500 13px "Roboto Mono", ui-monospace, Menlo, monospace; letter-spacing: .5px;
+      color: rgba(255, 255, 255, .7); cursor: text; outline: none; }
+    .ytsb-code-input { background: transparent; border: none; padding: 0; margin: 0; text-align: right;
+      box-shadow: inset 0 -1px rgba(255, 255, 255, .4); }
+    /* Settings descriptions wrap onto a few lines (YouTube's tooltips are single-line). */
+    .ytp-tooltip.ytsb-tip-wrap .ytp-tooltip-text { white-space: normal; }
     .ytsb-color { width: 28px; height: 18px; padding: 0; border: none; background: none; cursor: pointer; vertical-align: middle; }
     .ytsb-color::-webkit-color-swatch-wrapper { padding: 0; }
     .ytsb-color::-webkit-color-swatch { border: none; border-radius: 4px; }
@@ -680,6 +689,118 @@
     } catch {}
     return { auto: { count: 0, seconds: 0 }, manual: { count: 0, seconds: 0 } };
   }
+  // ---- Settings code: every setting packed into a short code (base 32 without I, L, O or U,
+  // grouped by 4), on the Info page. Pasting one in (from another browser, say) applies it.
+  // Layout (bits): format 4, then position 3, seek bar mode 2, countdown 1, length notice 3,
+  // exclusive access tag 1, bar strength 5, graph strength 5 (in 5% steps), notification length 5
+  // (half seconds from 1s); then per category, in order: skip 2, bar 1, graph 1, end countdown 2,
+  // custom colour 1 (+24 bits of the colour when set). The last character is a check.
+  //
+  // APPEND ONLY, so older versions can read codes from newer ones: anything added later (a
+  // setting, a category, a per-category field) goes after everything above, and option lists
+  // only grow at their end. An older version reads what it knows, ignores the rest, and leaves a
+  // setting as it is when the code uses an option it doesn't have. (A newer version reading an
+  // older, shorter code should likewise keep its newer settings as they are.)
+  const CODE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+  const CODE_FORMAT = 1; // stays 1: the layout only ever grows
+  const codeCheck = (chars) =>
+    CODE_ALPHABET[[...chars].reduce((sum, ch, i) => sum + CODE_ALPHABET.indexOf(ch) * ((i % 7) + 1), 0) % 32];
+
+  function settingsCode() {
+    const bits = [];
+    const put = (v, n) => {
+      for (let i = n - 1; i >= 0; i--) bits.push(Math.floor(v / 2 ** i) % 2);
+    };
+    const index = (obj, key) => Math.max(0, Object.keys(obj).indexOf(key));
+    put(CODE_FORMAT, 4);
+    put(index(POSITIONS, position), 3);
+    put(index(BAR_MODES, barMode), 2);
+    put(countdown ? 1 : 0, 1);
+    put(index(LENGTH_NOTICES, lengthNotice), 3);
+    put(videoLabelOn ? 1 : 0, 1);
+    put(Math.round(barStrength * 20), 5);
+    put(Math.round(graphStrength * 20), 5);
+    put(Math.round((noticeSeconds - 1) * 2), 5);
+    for (const [k, d] of Object.entries(CATEGORIES)) {
+      const c = settings[k];
+      put(index(SKIP_MODES, skipMode(c)), 2);
+      put(c.bar ? 1 : 0, 1);
+      put(c.graph ? 1 : 0, 1);
+      put(index(END_COUNTDOWNS, c.endCountdown || "off"), 2);
+      const custom = c.color.toLowerCase() !== d.color.toLowerCase();
+      put(custom ? 1 : 0, 1);
+      if (custom) put(parseInt(c.color.slice(1), 16), 24);
+    }
+    while (bits.length % 5) bits.push(0);
+    let out = "";
+    for (let i = 0; i < bits.length; i += 5) out += CODE_ALPHABET[bits.slice(i, i + 5).reduce((a, b) => a * 2 + b, 0)];
+    out += codeCheck(out);
+    return out.match(/.{1,4}/g).join("-");
+  }
+
+  // Applies a code (dashes, spaces and case don't matter; O reads as 0, I and L as 1).
+  // Not a code (wrong characters, failed check, too short) changes nothing and returns false.
+  function applySettingsCode(text) {
+    const chars = text.toUpperCase().replace(/[^0-9A-Z]/g, "").replace(/O/g, "0").replace(/[IL]/g, "1");
+    const data = chars.slice(0, -1);
+    if (!data || [...chars].some((ch) => !CODE_ALPHABET.includes(ch)) || codeCheck(data) !== chars.at(-1)) return false;
+    const bits = [];
+    for (const ch of data) {
+      const v = CODE_ALPHABET.indexOf(ch);
+      for (let i = 4; i >= 0; i--) bits.push((v >> i) & 1);
+    }
+    let at = 0;
+    const get = (n) => {
+      if (at + n > bits.length) throw new Error("short");
+      let v = 0;
+      for (let i = 0; i < n; i++) v = v * 2 + bits[at++];
+      return v;
+    };
+    // An option this version doesn't have (added in a newer one): keep the current setting.
+    const pick = (obj, i, current) => Object.keys(obj)[i] ?? current;
+    const within = (v, max, current) => (v <= max ? v : current);
+    try {
+      if (get(4) !== CODE_FORMAT) return false;
+      const next = {
+        position: pick(POSITIONS, get(3), position),
+        barMode: pick(BAR_MODES, get(2), barMode),
+        countdown: get(1) === 1,
+        lengthNotice: pick(LENGTH_NOTICES, get(3), lengthNotice),
+        videoLabelOn: get(1) === 1,
+        barStrength: within(get(5) / 20, 1, barStrength),
+        graphStrength: within(get(5) / 20, 1, graphStrength),
+        noticeSeconds: within(get(5) / 2 + 1, 10, noticeSeconds),
+        cats: {},
+      };
+      for (const [k, d] of Object.entries(CATEGORIES)) {
+        const c = settings[k];
+        const mode = pick(SKIP_MODES, get(2), skipMode(c));
+        const bar = get(1) === 1;
+        const graph = get(1) === 1;
+        const endCountdown = pick(END_COUNTDOWNS, get(2), c.endCountdown);
+        const color = get(1) ? "#" + get(24).toString(16).padStart(6, "0") : d.color;
+        next.cats[k] = { skip: mode === "auto", manual: mode === "manual", bar, graph, endCountdown, color };
+      }
+      // Anything after this was added by a newer version: ignored here.
+      ({ position, barMode, countdown, lengthNotice, videoLabelOn, barStrength, graphStrength, noticeSeconds } = next);
+      localStorage.setItem(POSITION_STORE, position);
+      localStorage.setItem(BAR_STORE, barMode);
+      localStorage.setItem(COUNTDOWN_STORE, String(countdown));
+      localStorage.setItem(LENGTH_STORE, lengthNotice);
+      localStorage.setItem(VIDEO_LABEL_STORE, String(videoLabelOn));
+      localStorage.setItem(BAR_STRENGTH_STORE, barStrength);
+      localStorage.setItem(GRAPH_STRENGTH_STORE, graphStrength);
+      localStorage.setItem(NOTICE_STORE, noticeSeconds);
+      for (const [k, c] of Object.entries(next.cats)) Object.assign(settings[k], c);
+      saveSettings();
+      drawBar();
+      showVideoLabel();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   function addStat(kind, seconds, sign = 1) {
     const stats = loadStats();
     stats[kind].count = Math.max(0, stats[kind].count + sign);
@@ -929,7 +1050,9 @@
   // classes; aria-hidden toggles it with YouTube's fade.
   let tooltip = null;
 
-  function showTooltip(target, text) {
+  // Above target; or, given `beside` (the settings menu), to its left at target's height,
+  // wrapping to a few lines, so a row's description doesn't cover the other rows.
+  function showTooltip(target, text, beside = null) {
     const p = player();
     if (!p) return;
     if (!tooltip) {
@@ -943,17 +1066,43 @@
         ),
         el("div", { className: "ytp-tooltip-bg" })
       );
-      tooltip.style.maxWidth = "300px";
     }
     if (tooltip.parentElement !== p) p.append(tooltip);
     tooltip.querySelector(".ytp-tooltip-text").textContent = text;
+    tooltip.classList.toggle("ytsb-tip-wrap", !!beside);
+    tooltip.style.maxWidth = beside ? "220px" : "300px";
     tooltip.setAttribute("aria-hidden", "true");
     const b = target.getBoundingClientRect();
     const r = p.getBoundingClientRect();
     const w = tooltip.offsetWidth;
-    tooltip.style.left = Math.min(Math.max(b.left - r.left + b.width / 2 - w / 2, 12), r.width - w - 12) + "px";
-    tooltip.style.top = b.top - r.top - tooltip.offsetHeight - 12 + "px";
+    const h = tooltip.offsetHeight;
+    if (beside) {
+      const m = beside.getBoundingClientRect();
+      tooltip.style.left = Math.max(m.left - r.left - w - 12, 12) + "px";
+      tooltip.style.top = Math.min(Math.max(b.top - r.top + b.height / 2 - h / 2, 12), r.height - h - 12) + "px";
+    } else {
+      tooltip.style.left = Math.min(Math.max(b.left - r.left + b.width / 2 - w / 2, 12), r.width - w - 12) + "px";
+      tooltip.style.top = b.top - r.top - h - 12 + "px";
+    }
     tooltip.removeAttribute("aria-hidden");
+  }
+
+  // A settings row's description, shown after a short rest of the pointer on it, like YouTube's tooltips.
+  let tipTimer = 0;
+  function describe(row, text) {
+    if (!text) return row;
+    row.addEventListener("mouseenter", () => {
+      clearTimeout(tipTimer);
+      tipTimer = setTimeout(() => {
+        const menu = row.closest(".ytp-settings-menu");
+        if (menu && row.isConnected) showTooltip(row, text, menu);
+      }, 500);
+    });
+    row.addEventListener("mouseleave", () => {
+      clearTimeout(tipTimer);
+      hideTooltip();
+    });
+    return row;
   }
 
   function hideTooltip() {
@@ -1192,11 +1341,94 @@
     if (menu.style.height !== panel.style.height) menu.style.height = panel.style.height;
   }
 
+  // A plain information row (time saved, version): looks like a menu row but isn't a setting
+  // (aria-disabled, so YouTube gives it no hover).
+  function infoRow(label, icon, content, tip = TIPS[label]) {
+    return describe(el(
+      "div",
+      { className: "ytp-menuitem ytsb-stat", role: "menuitem", "aria-disabled": "true" },
+      el("div", { className: "ytp-menuitem-icon" }, icon),
+      el("div", { className: "ytp-menuitem-label" }, label),
+      el("div", { className: "ytp-menuitem-content" }, content)
+    ), tip);
+  }
+
+  // The settings code row: reads like the other information rows. Clicking the code turns it
+  // into a text field in place: Enter applies a pasted code (then the main page shows the new
+  // settings); Esc, clicking away or an invalid code put the current code back.
+  function settingsCodeRow(menu) {
+    const code = el("span", { className: "ytsb-code ytsb-act", tabIndex: 0, title: "Click to paste a settings code" }, settingsCode());
+    const row = infoRow("Settings code", menuIcon("M8 7 3 12l5 5 1.4-1.4L5.8 12l3.6-3.6Zm8 0-1.4 1.4 3.6 3.6-3.6 3.6L16 17l5-5Z"), code);
+    code._ytsbActivate = () => {
+      const input = el("input", {
+        className: "ytsb-code ytsb-code-input",
+        value: code.textContent,
+        spellcheck: false,
+        "aria-label": "Settings code",
+      });
+      input.style.width = code.textContent.length + 1 + "ch";
+      let done = false;
+      const close = () => {
+        if (done) return;
+        done = true;
+        input.replaceWith(code);
+      };
+      input.addEventListener("keydown", (e) => {
+        e.stopPropagation(); // typing here isn't a player shortcut
+        if (e.key === "Escape") return close();
+        if (e.key !== "Enter") return;
+        if (applySettingsCode(input.value)) {
+          done = true;
+          showPanel(menu, null, false); // the main page, showing the new settings
+        } else {
+          close(); // not a code: back to the current one, nothing changed
+        }
+      });
+      input.addEventListener("input", () => (input.style.width = Math.max(input.value.length + 1, 10) + "ch"));
+      input.addEventListener("blur", close);
+      code.replaceWith(input);
+      input.focus();
+      input.select();
+    };
+    return row;
+  }
+
   // A row built from YouTube's own menu classes. aria-haspopup gets YouTube's ›
   // arrow; menuitemcheckbox + toggle-checkbox gets its on/off switch.
   // Rows are activated by the document-level handler at the end of the script
   // (see "Clicks"), through r._ytsbActivate.
-  function menuRow({ label, icon, content, role = "menuitem", checked, popup, onclick }) {
+  // What each setting row does, shown on hover (by label; not used on the choice lists, whose
+  // option labels repeat). Category descriptions follow SponsorBlock's own definitions.
+  const TIPS = {
+    "Notification position": "Where SponsorBlock's notices appear in the player, or Off for none.",
+    "Notification length": "How long notices such as Skipped stay on screen.",
+    "Seek bar": "Show section colours on the seek bar, and whether over the played part too.",
+    "Bar colour strength": "How strong the section colours are on the seek bar.",
+    "Graph colour strength": "How much the section colours replace the white of the Most replayed graph.",
+    "Countdown before Auto skip": "Count down 5 seconds before an auto skip. Click the countdown to cancel that skip.",
+    "Exclusive access tag": "Show a tag when the whole video is labelled, such as exclusive access or a sponsored video.",
+    "Section length notice": "When a section you watch starts, show how long it lasts. Click it to skip the section.",
+    Sponsor: "Paid promotion, paid referrals and direct advertisements.",
+    "Self-promotion": "Unpaid or self promotion: merch, donations, shoutouts and the creator's other channels.",
+    "Interaction reminder": "Reminders to like, subscribe or follow in the middle of the content.",
+    Intro: "An intro animation, pause or title card with no real content.",
+    "Endcards/credits": "Credits or endcards once the content is over.",
+    "Preview/recap": "A recap of earlier episodes, or a preview of what's coming up.",
+    "Hook/greetings": "Greetings and teasers at the start that aren't the content itself.",
+    "Filler tangent": "Tangents and jokes not needed to follow the main content.",
+    "Non-music section": "The parts of a music video that aren't the music.",
+    "Auto skipped": "Sections skipped automatically, and the time that saved.",
+    "Manually skipped": "Sections skipped with the skip button or a notice, and the time that saved.",
+    "Total time saved": "All skips together, and the total time saved.",
+    Skip: "No skip, a skip button while it plays, or skip it automatically.",
+    Show: "Where this section's colour shows: the seek bar, the Most replayed graph, both or neither.",
+    "Countdown to end": "Count down to the end of this section while it plays. Click the countdown to skip it.",
+    Colour: "This section's colour on the seek bar, the graph and in notices.",
+    "Settings code": "All your settings as one code. Click it to paste a code, say from another browser.",
+    Version: "The version of this SponsorBlock userscript.",
+  };
+
+  function menuRow({ label, icon, content, role = "menuitem", checked, popup, onclick, tip = role === "menuitemradio" ? null : TIPS[label] }) {
     const r = el(
       "div",
       {
@@ -1212,8 +1444,12 @@
     );
     if (popup) r.setAttribute("aria-haspopup", "true");
     if (checked !== undefined) r.setAttribute("aria-checked", String(checked));
-    r._ytsbActivate = () => onclick(r);
-    return r;
+    r._ytsbActivate = () => {
+      clearTimeout(tipTimer);
+      hideTooltip(); // the row may slide away to another page
+      onclick(r);
+    };
+    return describe(r, tip);
   }
 
   // Player frame with a notice box in the chosen corner (none when off),
@@ -1416,6 +1652,7 @@
     graphstrength: "Graph colour strength",
     noticelength: "Notification length",
     length: "Section length notice",
+    info: "Info",
   };
   const SUB_TITLES = { skip: "Skip", show: "Show", end: "Countdown to end" };
 
@@ -1594,6 +1831,12 @@
     );
     header.style.cursor = "pointer";
     header._ytsbActivate = () => (subCat ? showPanel(menu, subCat, false) : view ? showPanel(menu, null, false) : backToMain(menu));
+    if (!view) {
+      // "Info" on the right of the header, like "Options" on YouTube's Subtitles/CC page.
+      const info = el("button", { className: "ytp-button ytp-panel-options ytsb-act" }, "Info");
+      info._ytsbActivate = () => showPanel(menu, "info");
+      header.append(info);
+    }
     const list = el("div", { className: "ytp-panel-menu", role: "menu" });
     let body = list; // a strength page has its own body instead of menu rows
 
@@ -1671,14 +1914,7 @@
       // Time saved, below a divider like the one between our rows and YouTube's: plain rows
       // (aria-disabled, so YouTube gives them no hover), not settings.
       const stats = loadStats();
-      const statRow = (label, icon, s) =>
-        el(
-          "div",
-          { className: "ytp-menuitem ytsb-stat", role: "menuitem", "aria-disabled": "true" },
-          el("div", { className: "ytp-menuitem-icon" }, icon),
-          el("div", { className: "ytp-menuitem-label" }, label),
-          el("div", { className: "ytp-menuitem-content" }, `${s.count} · ${duration(s.seconds)}`)
-        );
+      const statRow = (label, icon, s) => infoRow(label, icon, `${s.count} · ${duration(s.seconds)}`);
       list.append(
         zxDivider(),
         statRow("Auto skipped", icon(), stats.auto),
@@ -1687,6 +1923,11 @@
           count: stats.auto.count + stats.manual.count,
           seconds: stats.auto.seconds + stats.manual.seconds,
         })
+      );
+    } else if (view === "info") {
+      list.append(
+        settingsCodeRow(menu),
+        infoRow("Version", menuIcon("M11 7h2v2h-2Zm0 4h2v6h-2Zm1-9a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16Z"), VERSION)
       );
     } else if (SLIDER_PAGES[view]) {
       body = sliderPanel(SLIDER_PAGES[view]());
