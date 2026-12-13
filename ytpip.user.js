@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ytpip
 // @namespace    https://github.com/user/zex0s
-// @version      1.6.0
+// @version      1.6.1
 // @description  Enable Picture-in-Picture mode for YouTube videos
 // @match        *://*.youtube.com/*
 // @match        *://*.youtube-nocookie.com/*
@@ -109,11 +109,14 @@
       ${KNOB}::after, ${KNOB}[aria-checked]::after {
         background-color: #fff; background-image: var(--ytpip-icon);
         background-size: 64% auto; background-repeat: no-repeat; background-position: 50% 50%;
+        transition-property: transform, background-color; /* YouTube eases every change: not the spin's pivot */
       }
       ${KNOB}[aria-checked="true"]::after { background-color: #0f0f0f; }
       /* The old icon spins away to nothing, the new one spins in and springs back. "rotate", not
-         "transform": YouTube's transform slides the knob. The knob is round, so only the icon shows it turn. */
-      ${KNOB}.ytpip-spin::after { animation: ytpip-spin 0.5s; }
+         "transform": YouTube's transform slides the knob. The knob is round, so only the icon shows it
+         turn, as long as it turns about its own centre: "rotate" turns about where the knob sits
+         before that slide, so the pivot moves over by the slide (--ytpip-tx, read when it starts). */
+      ${KNOB}.ytpip-spin::after { animation: ytpip-spin 0.5s; transform-origin: calc(50% + var(--ytpip-tx, 0px)) 50%; }
       @keyframes ytpip-spin {
         0% { rotate: 0deg; background-size: 64% auto; background-image: var(--ytpip-old); animation-timing-function: ease-in; }
         45% { rotate: 180deg; background-size: 0% auto; background-image: var(--ytpip-old); }
@@ -150,6 +153,8 @@
       track.classList.remove("ytpip-spin");
       if (was !== "off" && autoMode !== "off") {
         track.style.setProperty("--ytpip-old", knobIcon(was));
+        const slide = getComputedStyle(track, "::after").transform; // the knob's slide to the "on" side
+        track.style.setProperty("--ytpip-tx", (slide === "none" ? 0 : new DOMMatrix(slide).m41) + "px");
         void track.offsetWidth; // restart the animation
         track.classList.add("ytpip-spin");
       }
