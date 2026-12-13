@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ytpip
 // @namespace    https://github.com/user/zex0s
-// @version      1.4.0
+// @version      1.5.0
 // @description  Enable Picture-in-Picture mode for YouTube videos
 // @match        *://*.youtube.com/*
 // @match        *://*.youtube-nocookie.com/*
@@ -54,16 +54,96 @@
     return svg;
   }
 
+  const pipActive = (video) =>
+    document.pictureInPictureElement != null ||
+    (video != null && video.webkitPresentationMode === "picture-in-picture");
+
   function updateButton() {
     const button = document.querySelector(".PiPifierButton");
     if (!button) return;
-    const video = document.querySelector("video");
-    const on =
-      document.pictureInPictureElement != null ||
-      (video != null && video.webkitPresentationMode === "picture-in-picture");
+    const on = pipActive(document.querySelector("video"));
     button.querySelector("path").setAttribute("d", on ? PATH_ON : PATH_OFF);
     button.setAttribute("aria-pressed", String(on));
   }
+
+  // Auto picture-in-picture: a switch like YouTube's autoplay one, next to the PiP button. When on,
+  // leaving the tab while the video plays puts it in PiP, and coming back puts it back in the page.
+  const AUTO_STORE = "ytpip-auto";
+  let autoOn = localStorage.getItem(AUTO_STORE) === "true";
+  let autoEntered = false; // we put it in PiP (so coming back takes it out; a PiP you opened yourself stays)
+  const autoTip = () => `Auto picture-in-picture is ${autoOn ? "on" : "off"}`;
+
+  // The switch borrows YouTube's own autoplay track and knob classes, so it has their size in every
+  // player size and the old and new player looks. Colours and the knob's icon are ours: the new
+  // player's autoplay colours (white track and dark knob when on, a faint track and white knob when
+  // off), with a small PiP window on the knob in place of play/pause.
+  const knobIcon = (fill) =>
+    `url("data:image/svg+xml,${encodeURIComponent(
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="${fill}" d="M2 4h20v7h-2V6H4v12h7v2H2zm11 9h10v8H13z"/></svg>`
+    )}")`;
+  function addAutoStyle() {
+    if (document.getElementById("ytpip-auto-style")) return;
+    const style = document.createElement("style");
+    style.id = "ytpip-auto-style";
+    style.textContent = `
+      .ytpip-auto .ytp-autonav-toggle-button { background-image: none !important; background-color: rgba(255,255,255,.1) !important; }
+      .ytpip-auto .ytp-autonav-toggle-button[aria-checked="true"] { background-color: #fff !important; }
+      .ytpip-auto .ytp-autonav-toggle-button::after { background: #fff ${knobIcon("#0f0f0f")} 50% 50% / 64% auto no-repeat !important; }
+      .ytpip-auto .ytp-autonav-toggle-button[aria-checked="true"]::after { background: #0f0f0f ${knobIcon("#fff")} 50% 50% / 64% auto no-repeat !important; }
+    `;
+    (document.head || document.documentElement).append(style);
+  }
+
+  function addAutoSwitch(pipButton) {
+    if (document.querySelector(".ytpip-auto")) return;
+    addAutoStyle();
+    const button = document.createElement("button");
+    button.className = "ytp-button ytpip-auto";
+    button.setAttribute("aria-label", "Auto picture-in-picture");
+    button.style.cssText = "width: 48px; height: 100%; padding: 0;";
+    const container = document.createElement("div");
+    container.className = "ytp-autonav-toggle-button-container";
+    const track = document.createElement("div");
+    track.className = "ytp-autonav-toggle-button";
+    track.setAttribute("role", "switch");
+    track.setAttribute("aria-checked", String(autoOn));
+    container.append(track);
+    button.append(container);
+    button.addEventListener("click", () => {
+      autoOn = !autoOn;
+      localStorage.setItem(AUTO_STORE, String(autoOn));
+      track.setAttribute("aria-checked", String(autoOn));
+      showTooltip(button, autoTip());
+    });
+    button.addEventListener("mouseenter", () => showTooltip(button, autoTip()));
+    button.addEventListener("mouseleave", hideTooltip);
+    pipButton.before(button);
+  }
+
+  // Safari lets a page start PiP as its tab is hidden with webkitSetPresentationMode (no click
+  // needed); the standard requestPictureInPicture is tried elsewhere, where browsers mostly refuse it.
+  document.addEventListener("visibilitychange", () => {
+    const video = document.querySelector("#movie_player video") || document.querySelector("video");
+    if (!video) return;
+    if (document.hidden) {
+      if (!autoOn || video.paused || video.ended || pipActive(video)) return;
+      try {
+        if (video.webkitSupportsPresentationMode?.("picture-in-picture")) {
+          video.webkitSetPresentationMode("picture-in-picture");
+          autoEntered = true;
+        } else if (video.requestPictureInPicture) {
+          video.requestPictureInPicture().then(() => (autoEntered = true), () => {});
+        }
+      } catch (error) {
+        console.error("PiPifier: auto PiP failed", error);
+      }
+    } else if (autoEntered) {
+      autoEntered = false;
+      if (!pipActive(video)) return; // closed it while away
+      if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {});
+      else video.webkitSetPresentationMode("inline");
+    }
+  });
 
   // YouTube only drives its tooltip for its own buttons, so build one from
   // its classes. aria-hidden toggles it, with YouTube's own fade.
@@ -74,24 +154,27 @@
   const menuOpen = (player) =>
     [...player.querySelectorAll(".ytp-popup:not(.ytp-unmute)")].some((p) => getComputedStyle(p).display !== "none");
 
-  function showTooltip(button) {
+  function showTooltip(button, text = "Picture-in-picture", key = "") {
     const player = button.closest(".html5-video-player");
     if (!player || menuOpen(player)) return;
     if (!tooltip) {
-      const el = (tag, cls, text) => {
+      const el = (tag, cls) => {
         const e = document.createElement(tag);
         e.className = cls;
-        if (text) e.textContent = text;
         return e;
       };
       tooltip = el("div", "ytp-tooltip ytp-bottom");
       const bottom = el("div", "ytp-tooltip-bottom-text");
-      bottom.append(el("span", "ytp-tooltip-text", "Picture-in-picture"), el("div", "ytp-tooltip-keyboard-shortcut", "P"));
+      bottom.append(el("span", "ytp-tooltip-text"), el("div", "ytp-tooltip-keyboard-shortcut"));
       const wrapper = el("div", "ytp-tooltip-text-wrapper");
       wrapper.append(bottom);
       tooltip.append(wrapper, el("div", "ytp-tooltip-bg"));
       tooltip.style.maxWidth = "300px";
     }
+    tooltip.querySelector(".ytp-tooltip-text").textContent = text;
+    const shortcut = tooltip.querySelector(".ytp-tooltip-keyboard-shortcut");
+    shortcut.textContent = key;
+    shortcut.style.display = key ? "" : "none";
     if (tooltip.parentElement !== player) player.append(tooltip);
     tooltip.setAttribute("aria-hidden", "true");
     const b = button.getBoundingClientRect();
@@ -136,7 +219,7 @@
   function shouldAddButton() {
     return (
       document.querySelector(".ytp-right-controls") !== null &&
-      document.querySelector(".PiPifierButton") === null
+      (document.querySelector(".PiPifierButton") === null || document.querySelector(".ytpip-auto") === null)
     );
   }
 
@@ -145,19 +228,22 @@
 
     const controls = document.querySelector(".ytp-right-controls");
     if (!controls) return;
+    const existing = document.querySelector(".PiPifierButton");
+    if (existing) return addAutoSwitch(existing);
 
     const button = document.createElement("button");
     button.className = "ytp-button PiPifierButton";
     button.setAttribute("aria-label", "Picture-in-picture keyboard shortcut p");
     button.setAttribute("aria-keyshortcuts", "p");
     button.appendChild(createIcon());
-    button.addEventListener("mouseenter", () => showTooltip(button));
+    button.addEventListener("mouseenter", () => showTooltip(button, "Picture-in-picture", "P"));
     button.addEventListener("mouseleave", hideTooltip);
     button.style.cssText =
       "height: 100%; padding: 0; opacity: 1; display: flex; align-items: center; justify-content: center;";
     button.addEventListener("click", togglePiP);
 
     controls.insertBefore(button, controls.querySelector(".ytp-right-controls-right"));
+    addAutoSwitch(button);
     updateButton();
   }
 
