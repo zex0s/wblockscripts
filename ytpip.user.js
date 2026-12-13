@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ytpip
 // @namespace    https://github.com/user/zex0s
-// @version      1.5.0
+// @version      1.5.1
 // @description  Enable Picture-in-Picture mode for YouTube videos
 // @match        *://*.youtube.com/*
 // @match        *://*.youtube-nocookie.com/*
@@ -120,30 +120,39 @@
     pipButton.before(button);
   }
 
-  // Safari lets a page start PiP as its tab is hidden with webkitSetPresentationMode (no click
-  // needed); the standard requestPictureInPicture is tried elsewhere, where browsers mostly refuse it.
-  document.addEventListener("visibilitychange", () => {
-    const video = document.querySelector("#movie_player video") || document.querySelector("video");
-    if (!video) return;
-    if (document.hidden) {
-      if (!autoOn || video.paused || video.ended || pipActive(video)) return;
-      try {
-        if (video.webkitSupportsPresentationMode?.("picture-in-picture")) {
-          video.webkitSetPresentationMode("picture-in-picture");
-          autoEntered = true;
-        } else if (video.requestPictureInPicture) {
-          video.requestPictureInPicture().then(() => (autoEntered = true), () => {});
-        }
-      } catch (error) {
-        console.error("PiPifier: auto PiP failed", error);
+  // Safari lets a page start PiP as it loses focus or its tab is hidden with webkitSetPresentationMode
+  // (no click needed); the standard requestPictureInPicture is tried elsewhere, where browsers mostly
+  // refuse it. The window losing focus comes first when switching tabs (and is the only sign when
+  // switching apps), so PiP starts then; the tab being hidden is the fallback.
+  const mainVideo = () => document.querySelector("#movie_player video") || document.querySelector("video");
+  function autoEnter() {
+    const video = mainVideo();
+    if (!autoOn || !video || video.paused || video.ended || pipActive(video)) return;
+    try {
+      if (video.webkitSupportsPresentationMode?.("picture-in-picture")) {
+        video.webkitSetPresentationMode("picture-in-picture");
+        autoEntered = true;
+      } else if (video.requestPictureInPicture) {
+        video.requestPictureInPicture().then(() => (autoEntered = true), () => {});
       }
-    } else if (autoEntered) {
-      autoEntered = false;
-      if (!pipActive(video)) return; // closed it while away
-      if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {});
-      else video.webkitSetPresentationMode("inline");
+    } catch (error) {
+      console.error("PiPifier: auto PiP failed", error);
     }
+  }
+  function autoLeave() {
+    if (!autoEntered || document.hidden || !document.hasFocus()) return;
+    autoEntered = false;
+    const video = mainVideo();
+    if (!video || !pipActive(video)) return; // closed it while away
+    if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {});
+    else video.webkitSetPresentationMode("inline");
+  }
+  window.addEventListener("blur", (e) => {
+    // Focus moving into a frame in the page (live chat, an embed) also blurs the window: the page still has it then.
+    if (e.target === window) setTimeout(() => document.hasFocus() || autoEnter());
   });
+  window.addEventListener("focus", (e) => e.target === window && autoLeave());
+  document.addEventListener("visibilitychange", () => (document.hidden ? autoEnter() : autoLeave()));
 
   // YouTube only drives its tooltip for its own buttons, so build one from
   // its classes. aria-hidden toggles it, with YouTube's own fade.
