@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ytpip
 // @namespace    https://github.com/user/zex0s
-// @version      1.5.1
+// @version      1.6.0
 // @description  Enable Picture-in-Picture mode for YouTube videos
 // @match        *://*.youtube.com/*
 // @match        *://*.youtube-nocookie.com/*
@@ -66,21 +66,39 @@
     button.setAttribute("aria-pressed", String(on));
   }
 
-  // Auto picture-in-picture: a switch like YouTube's autoplay one, next to the PiP button. When on,
-  // leaving the tab while the video plays puts it in PiP, and coming back puts it back in the page.
+  // Auto picture-in-picture: a switch like YouTube's autoplay one, next to the PiP button. Each click
+  // moves it on: off, then PiP when you switch tabs, when you switch apps, or both. Coming back puts
+  // the video back in the page.
   const AUTO_STORE = "ytpip-auto";
-  let autoOn = localStorage.getItem(AUTO_STORE) === "true";
+  const AUTO_MODES = ["off", "tab", "window", "both"];
+  const AUTO_TIPS = {
+    off: "Auto picture-in-picture is off",
+    tab: "Auto picture-in-picture: switching tabs",
+    window: "Auto picture-in-picture: switching apps",
+    both: "Auto picture-in-picture: switching tabs or apps",
+  };
+  const stored = localStorage.getItem(AUTO_STORE);
+  let autoMode = stored === "true" ? "both" : AUTO_MODES.includes(stored) ? stored : "off"; // "true": 1.5.x's plain on
   let autoEntered = false; // we put it in PiP (so coming back takes it out; a PiP you opened yourself stays)
-  const autoTip = () => `Auto picture-in-picture is ${autoOn ? "on" : "off"}`;
 
   // The switch borrows YouTube's own autoplay track and knob classes, so it has their size in every
   // player size and the old and new player looks. Colours and the knob's icon are ours: the new
   // player's autoplay colours (white track and dark knob when on, a faint track and white knob when
-  // off), with a small PiP window on the knob in place of play/pause.
-  const knobIcon = (fill) =>
+  // off). The knob shows the mode: a PiP window (off and both), the tab key, or two windows.
+  const KNOB_ICONS = {
+    pip: `<path fill="F" d="M2 4h20v7h-2V6H4v12h7v2H2zm11 9h10v8H13z"/>`,
+    tab: `<path fill="none" stroke="F" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" d="M2 12h16M12 6l6 6-6 6M22 4v16"/>`,
+    window: `<g fill="none" stroke="F" stroke-width="3" stroke-linejoin="round"><rect x="2" y="8" width="13" height="13" rx="1.5"/><path d="M8 8V3h14v13h-7"/></g>`,
+  };
+  const knobIcon = (mode) =>
     `url("data:image/svg+xml,${encodeURIComponent(
-      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="${fill}" d="M2 4h20v7h-2V6H4v12h7v2H2zm11 9h10v8H13z"/></svg>`
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">${KNOB_ICONS[mode === "off" || mode === "both" ? "pip" : mode].replaceAll(
+        "F",
+        mode === "off" ? "#0f0f0f" : "#fff"
+      )}</svg>`
     )}")`;
+  // Higher than YouTube's own knob rules without !important, so the icon's change can animate.
+  const KNOB = ".html5-video-player .ytp-right-controls .ytpip-auto .ytp-autonav-toggle-button";
   function addAutoStyle() {
     if (document.getElementById("ytpip-auto-style")) return;
     const style = document.createElement("style");
@@ -88,8 +106,20 @@
     style.textContent = `
       .ytpip-auto .ytp-autonav-toggle-button { background-image: none !important; background-color: rgba(255,255,255,.1) !important; }
       .ytpip-auto .ytp-autonav-toggle-button[aria-checked="true"] { background-color: #fff !important; }
-      .ytpip-auto .ytp-autonav-toggle-button::after { background: #fff ${knobIcon("#0f0f0f")} 50% 50% / 64% auto no-repeat !important; }
-      .ytpip-auto .ytp-autonav-toggle-button[aria-checked="true"]::after { background: #0f0f0f ${knobIcon("#fff")} 50% 50% / 64% auto no-repeat !important; }
+      ${KNOB}::after, ${KNOB}[aria-checked]::after {
+        background-color: #fff; background-image: var(--ytpip-icon);
+        background-size: 64% auto; background-repeat: no-repeat; background-position: 50% 50%;
+      }
+      ${KNOB}[aria-checked="true"]::after { background-color: #0f0f0f; }
+      /* The old icon spins away to nothing, the new one spins in and springs back. "rotate", not
+         "transform": YouTube's transform slides the knob. The knob is round, so only the icon shows it turn. */
+      ${KNOB}.ytpip-spin::after { animation: ytpip-spin 0.5s; }
+      @keyframes ytpip-spin {
+        0% { rotate: 0deg; background-size: 64% auto; background-image: var(--ytpip-old); animation-timing-function: ease-in; }
+        45% { rotate: 180deg; background-size: 0% auto; background-image: var(--ytpip-old); }
+        46% { rotate: 180deg; background-size: 0% auto; background-image: var(--ytpip-icon); animation-timing-function: cubic-bezier(0.2, 1.4, 0.5, 1); }
+        100% { rotate: 360deg; background-size: 64% auto; background-image: var(--ytpip-icon); }
+      }
     `;
     (document.head || document.documentElement).append(style);
   }
@@ -106,28 +136,40 @@
     const track = document.createElement("div");
     track.className = "ytp-autonav-toggle-button";
     track.setAttribute("role", "switch");
-    track.setAttribute("aria-checked", String(autoOn));
+    track.setAttribute("aria-checked", String(autoMode !== "off"));
+    track.style.setProperty("--ytpip-icon", knobIcon(autoMode));
     container.append(track);
     button.append(container);
     button.addEventListener("click", () => {
-      autoOn = !autoOn;
-      localStorage.setItem(AUTO_STORE, String(autoOn));
-      track.setAttribute("aria-checked", String(autoOn));
-      showTooltip(button, autoTip());
+      const was = autoMode;
+      autoMode = AUTO_MODES[(AUTO_MODES.indexOf(autoMode) + 1) % AUTO_MODES.length];
+      localStorage.setItem(AUTO_STORE, autoMode);
+      track.setAttribute("aria-checked", String(autoMode !== "off"));
+      track.style.setProperty("--ytpip-icon", knobIcon(autoMode));
+      // While it stays on, the old icon spins out and the new one spins in.
+      track.classList.remove("ytpip-spin");
+      if (was !== "off" && autoMode !== "off") {
+        track.style.setProperty("--ytpip-old", knobIcon(was));
+        void track.offsetWidth; // restart the animation
+        track.classList.add("ytpip-spin");
+      }
+      showTooltip(button, AUTO_TIPS[autoMode]);
     });
-    button.addEventListener("mouseenter", () => showTooltip(button, autoTip()));
+    button.addEventListener("mouseenter", () => showTooltip(button, AUTO_TIPS[autoMode]));
     button.addEventListener("mouseleave", hideTooltip);
     pipButton.before(button);
   }
 
   // Safari lets a page start PiP as it loses focus or its tab is hidden with webkitSetPresentationMode
   // (no click needed); the standard requestPictureInPicture is tried elsewhere, where browsers mostly
-  // refuse it. The window losing focus comes first when switching tabs (and is the only sign when
-  // switching apps), so PiP starts then; the tab being hidden is the fallback.
+  // refuse it. Switching tabs hides the tab: PiP starts then. Switching apps only takes the window's
+  // focus: PiP starts a moment later (100ms, as AutoPiP does), once it's clear the tab isn't being
+  // hidden too; starting it at the same moment as a tab switch makes Safari drop it.
   const mainVideo = () => document.querySelector("#movie_player video") || document.querySelector("video");
-  function autoEnter() {
+  function autoEnter(trigger) {
     const video = mainVideo();
-    if (!autoOn || !video || video.paused || video.ended || pipActive(video)) return;
+    if (autoMode !== trigger && autoMode !== "both") return;
+    if (!video || video.paused || video.ended || pipActive(video)) return;
     try {
       if (video.webkitSupportsPresentationMode?.("picture-in-picture")) {
         video.webkitSetPresentationMode("picture-in-picture");
@@ -149,10 +191,11 @@
   }
   window.addEventListener("blur", (e) => {
     // Focus moving into a frame in the page (live chat, an embed) also blurs the window: the page still has it then.
-    if (e.target === window) setTimeout(() => document.hasFocus() || autoEnter());
+    if (e.target !== window || document.hidden) return;
+    setTimeout(() => document.hidden || document.hasFocus() || autoEnter("window"), 100);
   });
   window.addEventListener("focus", (e) => e.target === window && autoLeave());
-  document.addEventListener("visibilitychange", () => (document.hidden ? autoEnter() : autoLeave()));
+  document.addEventListener("visibilitychange", () => (document.hidden ? autoEnter("tab") : autoLeave()));
 
   // YouTube only drives its tooltip for its own buttons, so build one from
   // its classes. aria-hidden toggles it, with YouTube's own fade.
