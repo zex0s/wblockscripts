@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Twitch Auto PiP
 // @namespace    https://github.com/user/zex0s
-// @version      1.0.3
+// @version      1.1.0
 // @description  A switch next to the Twitch picture-in-picture button that pops the stream out when you switch tabs or apps
 // @match        *://*.twitch.tv/*
 // @grant        none
@@ -30,45 +30,38 @@
   let mode = MODES.includes(stored) ? stored : "off";
   let autoEntered = false; // we put it in PiP (so coming back takes it out; a PiP you opened yourself stays)
 
-  // Shown where Twitch's toggle puts its checkmark: a PiP window (both), the tab key, or two windows.
+  // The knob shows the mode, on the same 20px grid as Purple Crow's PiP icon: its PiP window (off and
+  // both), the tab key, or two windows.
   const ICONS = {
-    pip: `<path fill="currentColor" d="M2 4h20v7h-2V6H4v12h7v2H2zm11 9h10v8H13z"/>`,
-    tab: `<path fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" d="M2 12h16M12 6l6 6-6 6M22 4v16"/>`,
-    window: `<g fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"><rect x="2" y="8" width="13" height="13" rx="1.5"/><path d="M8 8V3h14v13h-7"/></g>`,
+    pip: "M2 3a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h16a1 1 0 0 0 1-1V4a1 1 0 0 0-1-1H2zm0 1.5h16v11H2v-11zm8.5 5h5.5v4.5h-5.5v-4.5z",
+    tab: "M1 9h12.6L9.3 4.7l1.4-1.4L17.4 10l-6.7 6.7-1.4-1.4 4.3-4.3H1V9zm16.5-6h2v14h-2V3z",
+    window: "M5 1h13a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-2v-1.5h1.5v-9h-11V5H5V2a1 1 0 0 1 1-1zM1 7a1 1 0 0 1 1-1h11a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H2a1 1 0 0 1-1-1V7zm1.5.5v10h10v-10h-10z",
   };
   const iconFor = (m) => ICONS[m === "tab" || m === "window" ? m : "pip"];
 
-  // Twitch's toggle (the one in the player settings, like Always Show Events), drawn from Twitch's own
-  // theme variables so it follows light and dark. Its classes are hashed and change, the variables don't.
+  // A switch like Twitch's own toggle (a ring, see-through in the middle) with the mode's icon in its
+  // knob, like YouTube's autoplay switch. White as Twitch's player icons (#fff), as tall as they draw
+  // (16px) with about their line weight (1.5px ring), in a 30px button like Purple Crow's next to it.
+  // Off: knob on the left. On: knob on the right.
   const CSS = `
-    .twpip-auto { all: unset; position: relative; display: flex; align-items: center; justify-content: center;
-      height: 3.2rem; padding: 0 0.6rem; cursor: pointer; border-radius: var(--border-radius-medium, 0.4rem); }
-    .twpip-auto:hover { background: var(--color-background-button-text-hover, rgba(255,255,255,.15)); }
-    .twpip-auto:focus-visible { outline: 2px solid var(--color-border-toggle-focus, #a970ff); }
-    .twpip-track { position: relative; box-sizing: border-box; width: var(--toggle-width, 3.6rem); height: var(--toggle-height, 2rem);
-      border: var(--toggle-border-width, 0.2rem) solid var(--color-border-toggle, #dedee3); border-radius: var(--toggle-handle-size, 1.2rem);
-      background: var(--color-background-toggle, transparent); color: transparent; transition: background-color var(--timing-short, 100ms) ease; }
-    .twpip-track::after { content: ""; position: absolute; top: 50%; left: calc(var(--toggle-border-width, 0.2rem) * -1);
-      width: var(--toggle-handle-size-unchecked, 1.2rem); height: var(--toggle-handle-size-unchecked, 1.2rem); border-radius: 9000px;
-      box-shadow: var(--toggle-handle-shadow); background: var(--color-background-toggle-handle, #fff);
-      transform: translate3d(calc(var(--toggle-height, 2rem) / 2 - 50%), -50%, 0); transition: transform var(--timing-short, 100ms) ease; }
-    .twpip-auto:hover .twpip-track { border-color: var(--color-border-toggle-hover, #fff); }
-    .twpip-auto:hover .twpip-track::after { background: var(--color-background-toggle-handle-hover, #fff); }
-    .twpip-track[aria-checked="true"] { color: var(--color-text-toggle-checked-icon, #a970ff);
-      border-color: var(--color-border-toggle-checked, #a970ff); background: var(--color-background-toggle-checked, #000); }
-    .twpip-track[aria-checked="true"]::after { width: var(--toggle-handle-size, 1.2rem); height: var(--toggle-handle-size, 1.2rem);
-      background: var(--color-background-toggle-handle-checked, #a970ff);
-      transform: translate3d(calc(var(--toggle-width, 3.6rem) - var(--toggle-height, 2rem) / 2 - 50%), -50%, 0); }
-    .twpip-auto:hover .twpip-track[aria-checked="true"] { color: var(--color-text-toggle-checked-hover-icon, #bf94ff);
-      border-color: var(--color-border-toggle-checked-hover, #bf94ff); }
-    .twpip-auto:hover .twpip-track[aria-checked="true"]::after { background: var(--color-background-toggle-handle-checked-hover, #bf94ff); }
-    .twpip-track svg { position: absolute; left: 0.1rem; top: 50%; width: 1.4rem; height: 1.4rem; margin-top: -0.7rem; }
-    .twpip-track.twpip-spin svg { animation: twpip-spin 0.4s cubic-bezier(0.2, 1.4, 0.5, 1); }
-    @keyframes twpip-spin { from { transform: rotate(-180deg) scale(0); } to { transform: none; } }
-    .twpip-auto::before { content: attr(data-tip); position: absolute; bottom: calc(100% + 0.8rem); right: 0; white-space: nowrap;
-      pointer-events: none; opacity: 0; transition: opacity var(--timing-short, 100ms);
-      padding: 0.3rem 0.6rem; border-radius: var(--border-radius-medium, 0.4rem); font-size: var(--font-size-6, 1.3rem); font-weight: var(--font-weight-semibold, 600);
-      background: var(--color-background-tooltip, #fff); color: var(--color-text-tooltip, #0e0e10); }
+    .twpip-auto { all: unset; position: relative; display: inline-flex; align-items: center; justify-content: center;
+      width: 38px; height: 30px; border-radius: 4px; cursor: pointer; transition: background 0.15s; }
+    .twpip-auto:hover { background: rgba(255, 255, 255, 0.2); }
+    .twpip-auto:focus-visible { outline: 2px solid #bf94ff; outline-offset: 2px; }
+    .twpip-track { position: relative; box-sizing: border-box; width: 30px; height: 16px; border: 1.5px solid #fff; border-radius: 8px; }
+    .twpip-knob { position: absolute; top: 1px; left: 1px; display: flex; align-items: center; justify-content: center;
+      width: 11px; height: 11px; border-radius: 50%; background: #fff; color: #0e0e10; transition: transform 0.15s; }
+    .twpip-knob svg { display: block; width: 7px; height: 7px; fill: currentColor; }
+    .twpip-auto[aria-checked="true"] .twpip-knob { transform: translateX(14px); }
+    /* Changing mode while on: the old icon spins away, the new one spins in and springs back. */
+    .twpip-out svg { animation: twpip-out 0.2s ease-in forwards; }
+    .twpip-in svg { animation: twpip-in 0.3s cubic-bezier(0.2, 1.4, 0.5, 1); }
+    @keyframes twpip-out { to { transform: rotate(180deg) scale(0); } }
+    @keyframes twpip-in { from { transform: rotate(-180deg) scale(0); } }
+    /* Tooltip like Twitch's own: white, 14px semibold, above the button. */
+    .twpip-auto::before { content: attr(data-tip); position: absolute; bottom: calc(100% + 11px); right: 0; z-index: 5000;
+      padding: 5px 8px; border-radius: 6px; background: #fff; color: #0e0e10; font-size: 14px; font-weight: 600; line-height: 1.2; white-space: nowrap;
+      pointer-events: none; opacity: 0; transition: opacity 0.15s; }
     .twpip-auto:hover::before { opacity: 1; }
   `;
 
@@ -82,28 +75,38 @@
 
   // Twitch keeps a hidden second player on the page (it has its own controls): every switch shows the mode.
   function show(button, spin) {
-    const track = button.firstElementChild;
-    track.setAttribute("aria-checked", String(mode !== "off"));
-    track.firstElementChild.innerHTML = iconFor(mode);
+    const knob = button.querySelector(".twpip-knob");
+    const path = knob.querySelector("path");
+    button.setAttribute("aria-checked", String(mode !== "off"));
     button.dataset.tip = TIPS[mode];
-    // While it stays on, the new icon spins in.
-    track.classList.remove("twpip-spin");
-    if (spin) {
-      void track.offsetWidth; // restart the animation
-      track.classList.add("twpip-spin");
-    }
+    clearTimeout(button.twpipTimer);
+    knob.classList.remove("twpip-out", "twpip-in");
+    if (!spin) return path.setAttribute("d", iconFor(mode));
+    void knob.offsetWidth; // restart the animation
+    knob.classList.add("twpip-out");
+    button.twpipTimer = setTimeout(() => {
+      path.setAttribute("d", iconFor(mode));
+      knob.classList.replace("twpip-out", "twpip-in");
+    }, 200);
   }
 
   function makeSwitch() {
+    const NS = "http://www.w3.org/2000/svg";
     const button = document.createElement("button");
     button.className = "twpip-auto";
+    button.setAttribute("role", "switch");
     button.setAttribute("aria-label", "Auto picture-in-picture");
-    const track = document.createElement("div");
+    const track = document.createElement("span");
     track.className = "twpip-track";
-    track.setAttribute("role", "switch");
-    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.setAttribute("viewBox", "0 0 24 24");
-    track.append(svg);
+    const knob = document.createElement("span");
+    knob.className = "twpip-knob";
+    const svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("viewBox", "0 0 20 20");
+    const path = document.createElementNS(NS, "path");
+    path.setAttribute("fill-rule", "evenodd");
+    svg.append(path);
+    knob.append(svg);
+    track.append(knob);
     button.append(track);
     show(button, false);
     button.addEventListener("click", (e) => {
