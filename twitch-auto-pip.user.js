@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Twitch Auto PiP
 // @namespace    https://github.com/user/zex0s
-// @version      1.0.2
+// @version      1.0.3
 // @description  A switch next to the Twitch picture-in-picture button that pops the stream out when you switch tabs or apps
 // @match        *://*.twitch.tv/*
 // @grant        none
@@ -154,8 +154,18 @@
       console.error("Twitch Auto PiP: failed", error);
     }
   }
+  // Twitch add-ons that keep the stream from dropping quality in the background (TwitchAdSolutions,
+  // "Disable automatic video downscale") make the page look always visible and focused: they override
+  // document.hidden and document.hasFocus on the document, and stop visibilitychange at the document.
+  // The browser's own getters on Document.prototype still tell the truth, and a capturing listener on
+  // window hears visibilitychange before anything on the document can stop it.
+  const hiddenGetter = Object.getOwnPropertyDescriptor(Document.prototype, "hidden").get;
+  const realHasFocus = Document.prototype.hasFocus;
+  const isHidden = () => hiddenGetter.call(document);
+  const hasFocus = () => realHasFocus.call(document);
+
   function autoLeave() {
-    if (!autoEntered || document.hidden || !document.hasFocus()) return;
+    if (!autoEntered || isHidden() || !hasFocus()) return;
     autoEntered = false;
     const video = [...document.querySelectorAll("video")].find(pipActive); // paused or not
     if (!video) return; // closed it while away
@@ -164,11 +174,11 @@
   }
   window.addEventListener("blur", (e) => {
     // Focus moving into a frame in the page (an extension, an embed) also blurs the window: the page still has it then.
-    if (e.target !== window || document.hidden) return;
-    setTimeout(() => document.hidden || document.hasFocus() || autoEnter("window"), 100);
+    if (e.target !== window || isHidden()) return;
+    setTimeout(() => isHidden() || hasFocus() || autoEnter("window"), 100);
   });
   window.addEventListener("focus", (e) => e.target === window && autoLeave());
-  document.addEventListener("visibilitychange", () => (document.hidden ? autoEnter("tab") : autoLeave()));
+  window.addEventListener("visibilitychange", () => (isHidden() ? autoEnter("tab") : autoLeave()), true);
 
   // Twitch rebuilds the controls as you move between channels: put the switch back each time.
   new MutationObserver(addSwitches).observe(document.documentElement, { childList: true, subtree: true });
