@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Twitch Auto PiP
 // @namespace    https://github.com/user/zex0s
-// @version      1.0.1
-// @description  A switch next to Twitch's picture-in-picture button that pops the stream out when you switch tabs or apps
+// @version      1.0.2
+// @description  A switch next to the Twitch picture-in-picture button that pops the stream out when you switch tabs or apps
 // @match        *://*.twitch.tv/*
 // @grant        none
 // @run-at       document-start
