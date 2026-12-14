@@ -30,6 +30,12 @@ Install: [ytpip.user.js](https://raw.githubusercontent.com/zex0s/wblockscripts/m
 
 Based on [PiPifier](https://github.com/arnoappenzeller/PiPifier) (MIT).
 
+## Twitch Auto PiP
+
+Adds a switch next to Twitch's own Picture-in-Picture button that pops the stream out automatically. Each click cycles it: off, when you switch tabs, when you switch apps, or both. Coming back puts the stream back in the page (only if the script popped it out). The switch is drawn in Twitch's own toggle style and follows its light and dark themes.
+
+Install: [twitch-auto-pip.user.js](https://raw.githubusercontent.com/zex0s/wblockscripts/main/twitch-auto-pip.user.js)
+
 ## YouTube Disable Number Keys
 
 Stops the 0-9 keys (and numpad) from jumping the video to 0%-90% when pressed by accident. Typing numbers in search, comments etc. still works. To turn number-key seeking back on, use the **Number key seeking** toggle in the player's settings menu.
