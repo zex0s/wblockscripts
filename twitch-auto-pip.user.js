@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Twitch Auto PiP
 // @namespace    https://github.com/user/zex0s
-// @version      1.0.0
+// @version      1.0.1
 // @description  A switch next to Twitch's picture-in-picture button that pops the stream out when you switch tabs or apps
 // @match        *://*.twitch.tv/*
 // @grant        none
@@ -116,20 +116,18 @@
     return button;
   }
 
-  // Right before Twitch's PiP button; where Twitch shows none (it only does where the browser has PiP),
-  // before Theatre Mode.
+  // Right before the PiP button: Purple Crow's (.tp-pip-btn, which it puts first in the group) or Twitch's.
+  // With neither, first in the group. Whichever script adds its button last, the switch moves back in front.
   function addSwitches() {
     for (const group of document.querySelectorAll(".player-controls__right-control-group")) {
-      if (group.querySelector(".twpip-auto")) continue;
-      const anchor =
-        group.querySelector('button[aria-label*="icture" i], [data-a-target*="pip" i]') ||
-        group.querySelector('button[aria-label^="Theatre" i], [data-a-target="player-theatre-mode-button"]');
-      if (!anchor) continue;
       addStyle();
+      const sw = group.querySelector(":scope > .twpip-auto") || makeSwitch();
+      const pip = group.querySelector('.tp-pip-btn, button[aria-label*="picture" i], button[title*="picture" i]');
       // Twitch wraps each control button in a few divs: go in at the group's level.
-      let item = anchor;
-      while (item.parentElement !== group) item = item.parentElement;
-      group.insertBefore(makeSwitch(), item);
+      let item = pip || group.firstElementChild;
+      while (item && item.parentElement !== group) item = item.parentElement;
+      if (item === sw || sw.nextElementSibling === item) continue;
+      group.insertBefore(sw, item);
     }
   }
 
