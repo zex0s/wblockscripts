@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         YouTube SponsorBlock Prebuffer (test)
 // @namespace    https://github.com/zex0s
-// @version      0.1.0
-// @description  Test for YouTube SponsorBlock: when a video starts, quickly loads the spot after each auto skip section, so an auto skip lands on video that is already loaded instead of waiting for it.
+// @version      0.2.0
+// @description  Test for YouTube SponsorBlock: when a video starts, quickly loads the spot after each auto skip section, so an auto skip lands on video that is already loaded instead of waiting for it. Shows a debug panel with a copyable report.
 // @match        https://www.youtube.com/*
 // @grant        none
 // @run-at       document-start
@@ -18,12 +18,15 @@
 // and a jump into a loaded stretch plays at once. So once the player has been to the landing
 // point of an auto skip, the skip itself needs no loading. When a video starts this visits each
 // landing point while the picture is held on a still frame, muted and paused, then goes back.
-// A small label in the player's corner says what it did and, at each auto skip, whether the
-// landing point was still loaded and how long playback waited.
+//
+// A debug panel in the player's top-left corner shows each landing point, whether it is still
+// loaded (checked every second, so a dropped one shows when it happens), what happened at each
+// auto skip, every stall, and a log. "Copy report" copies all of it as text.
 
 (function () {
   "use strict";
 
+  const VERSION = "0.2.0";
   const API = "https://sponsor.ajay.app/api/skipSegments/";
   const LOAD = 5; // seconds after a landing point that must be loaded
   const VISIT_TIMEOUT = 8000;
@@ -31,7 +34,13 @@
   const player = () => document.querySelector("#movie_player");
   const mainVideo = () => document.querySelector("#movie_player video.html5-main-video");
   const inAd = () => player()?.classList.contains("ad-showing") ?? false;
-  const fmt = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
+  const fmt = (t) => {
+    if (!isFinite(t)) return "?";
+    const h = Math.floor(t / 3600);
+    const m = Math.floor((t % 3600) / 60);
+    const s = String(Math.floor(t % 60)).padStart(2, "0");
+    return h ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`;
+  };
   const until = (ok, ms) =>
     new Promise((resolve) => {
       const t0 = Date.now();
@@ -45,10 +54,17 @@
     for (let i = 0; i < v.buffered.length; i++) if (v.buffered.start(i) <= from + 0.1 && v.buffered.end(i) >= to) return true;
     return false;
   };
+  const ranges = (v) => [...Array(v?.buffered.length || 0)].map((_, i) => `${fmt(v.buffered.start(i))}-${fmt(v.buffered.end(i))}`).join(", ") || "none";
   function currentVideoId() {
     const u = new URL(location.href);
     return u.searchParams.get("v") || (u.pathname.match(/^\/(?:embed|live)\/([\w-]{11})/) || [])[1] || null;
   }
+  const browser = () => {
+    const ua = navigator.userAgent;
+    const safari = ua.match(/Version\/([\d.]+).*Safari/);
+    const chrome = ua.match(/(?:Chrome|CriOS)\/([\d.]+)/);
+    return safari && !chrome ? `Safari ${safari[1]}` : chrome ? `Chrome ${chrome[1]}` : "other";
+  };
 
   // The categories YouTube SponsorBlock skips automatically: from its saved settings, or its
   // default (sponsors) when nothing current is saved.
@@ -60,12 +76,11 @@
     return ["sponsor"];
   }
 
-  // Where each auto skip lands: the end of a run of auto skip sections that overlap or touch
-  // (YouTube SponsorBlock skips such a run in one go).
-  async function landingPoints(id) {
+  // Each auto skip: a run of auto skip sections that overlap or touch (YouTube SponsorBlock skips
+  // such a run in one go), landing at its end.
+  async function autoSkips(id, cats) {
     const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(id));
     const prefix = [...new Uint8Array(hash).slice(0, 2)].map((b) => b.toString(16).padStart(2, "0")).join("");
-    const cats = autoCategories();
     const res = await fetch(API + prefix + "?categories=" + encodeURIComponent(JSON.stringify(cats)));
     if (!res.ok) return [];
     const data = await res.json();
@@ -79,30 +94,127 @@
       if (last && s.start <= last.end + 0.5) last.end = Math.max(last.end, s.end);
       else runs.push({ ...s });
     }
-    return runs;
+    return runs.map((r) => ({ start: r.start, land: r.end, visit: "waiting", loadMs: null, loadedNow: null, dropped: 0, skips: [] }));
   }
 
-  // ---- label ----
-  let label = null;
-  let labelTimer = 0;
-  function say(text, ms = 6000) {
+  // ==================== STATE ====================
+
+  // Everything the panel shows and the report copies, for the current video.
+  let state = null;
+  const fresh = (id) => ({ id, cats: autoCategories(), runs: null, visit: null, stalls: [], log: [], started: Date.now() });
+  function log(msg) {
+    if (!state) return;
+    const v = mainVideo();
+    const line = `${new Date().toLocaleTimeString()} @${fmt(v?.currentTime)}  ${msg}`;
+    state.log.push(line);
+    if (state.log.length > 60) state.log.shift();
+    console.log("[Prebuffer test]", line);
+    render();
+  }
+
+  // ==================== PANEL ====================
+
+  let panel = null;
+  let body = null;
+  let collapsed = localStorage.getItem("ytpb-debug-collapsed") === "true";
+  function buildPanel() {
+    panel = document.createElement("div");
+    panel.className = "ytpb-panel";
+    panel.style.cssText =
+      "position:absolute;left:12px;top:12px;z-index:100;max-width:min(460px,70%);max-height:70%;overflow:auto;" +
+      "padding:6px 8px;border-radius:8px;background:rgba(0,0,0,.78);color:#fff;font:11px/1.45 ui-monospace,Menlo,monospace;" +
+      "white-space:pre-wrap;user-select:text;cursor:auto";
+    // Keep clicks and keys in the panel from reaching the player (pause, seek and so on).
+    for (const type of ["click", "mousedown", "mouseup", "dblclick", "keydown", "wheel"]) panel.addEventListener(type, (e) => e.stopPropagation());
+    const head = document.createElement("div");
+    head.style.cssText = "display:flex;gap:6px;align-items:center;font-weight:bold";
+    const title = document.createElement("span");
+    title.textContent = `Prebuffer test ${VERSION}`;
+    title.style.flex = "1";
+    const button = (text, onClick) => {
+      const b = document.createElement("button");
+      b.textContent = text;
+      b.style.cssText = "font:11px Roboto,Arial,sans-serif;padding:1px 6px;border:1px solid #888;border-radius:4px;background:#222;color:#fff;cursor:pointer";
+      b.addEventListener("click", onClick);
+      return b;
+    };
+    const copy = button("Copy report", async () => {
+      const text = report();
+      panel.querySelector("textarea")?.remove();
+      try {
+        await navigator.clipboard.writeText(text);
+        copy.textContent = "Copied";
+      } catch {
+        // No clipboard access: copy from a selected text box, or leave it there to copy by hand
+        // (outside the part that refreshes every second; the next Copy report removes it).
+        const area = document.createElement("textarea");
+        area.value = text;
+        area.readOnly = true;
+        area.style.cssText = "display:block;width:100%;height:160px;margin:4px 0;font:10px monospace";
+        head.after(area);
+        area.select();
+        let copied = false;
+        try {
+          copied = document.execCommand("copy");
+        } catch {}
+        if (copied) area.remove();
+        copy.textContent = copied ? "Copied" : "Select all and copy";
+      }
+      setTimeout(() => (copy.textContent = "Copy report"), 2500);
+    });
+    const fold = button(collapsed ? "+" : "-", () => {
+      collapsed = !collapsed;
+      localStorage.setItem("ytpb-debug-collapsed", String(collapsed));
+      fold.textContent = collapsed ? "+" : "-";
+      render();
+    });
+    head.append(title, copy, fold);
+    body = document.createElement("div");
+    panel.append(head, body);
+  }
+
+  const visitText = (r) =>
+    r.visit === "loaded" ? `loaded in ${r.loadMs}ms` : r.visit === "already" ? "was already loaded" : r.visit === "failed" ? `NOT loaded (gave up after ${VISIT_TIMEOUT}ms)` : r.visit;
+
+  // The panel and the report share these lines.
+  function lines(full) {
+    if (!state) return ["waiting for a video"];
+    const v = mainVideo();
+    const out = [];
+    out.push(`Video ${state.id} · ${fmt(v?.duration)} · ${browser()} · auto skip: ${state.cats.join(", ") || "none"}`);
+    out.push(`Now ${fmt(v?.currentTime)} · ${v?.paused ? "paused" : "playing"} · ready ${v?.readyState} · ${inAd() ? "AD · " : ""}loaded: ${ranges(v)}`);
+    if (!state.runs) out.push("Auto skips: fetching…");
+    else if (!state.runs.length) out.push("Auto skips: none on this video");
+    else {
+      out.push("Auto skips (section -> landing point):");
+      for (const r of state.runs) {
+        const now = r.loadedNow == null ? "" : r.loadedNow ? "  | loaded now: yes" : "  | loaded now: NO";
+        const dropped = r.dropped ? ` (dropped ${r.dropped}x)` : "";
+        out.push(`  ${fmt(r.start)}-${fmt(r.land)} -> ${fmt(r.land)}  | start: ${visitText(r)}${now}${dropped}`);
+        for (const s of r.skips) out.push(`     skip at ${s.clock}: landing ${s.loaded ? "was loaded" : "was NOT loaded"}, played after ${s.waitMs}ms`);
+      }
+    }
+    if (state.visit) out.push(`Visit: ${state.visit.ms}ms at ${fmt(state.visit.at)}, ${state.visit.loaded}/${state.visit.count} loaded`);
+    out.push(`Stalls: ${state.stalls.length ? state.stalls.map((s) => `${fmt(s.at)} ${s.ms == null ? "…" : s.ms + "ms"}`).join(", ") : "none"}`);
+    if (full) {
+      out.push("", "Log:", ...state.log, "", `User agent: ${navigator.userAgent}`, `Page: ${location.href}`, `Report taken: ${new Date().toString()}`);
+    } else if (state.log.length) {
+      out.push("Log (latest):", ...state.log.slice(-6));
+    }
+    return out;
+  }
+  const report = () => [`Prebuffer test ${VERSION} report`, ...lines(true)].join("\n");
+
+  function render() {
     const p = player();
     if (!p) return;
-    if (!label) {
-      label = document.createElement("div");
-      label.style.cssText =
-        "position:absolute;left:12px;top:12px;z-index:100;pointer-events:none;padding:4px 8px;border-radius:6px;" +
-        "background:rgba(0,0,0,.65);color:#fff;font:12px/1.4 Roboto,Arial,sans-serif;white-space:pre;transition:opacity .3s";
-    }
-    if (label.parentElement !== p) p.append(label);
-    label.textContent = "Prebuffer test: " + text;
-    label.style.opacity = "1";
-    clearTimeout(labelTimer);
-    labelTimer = setTimeout(() => (label.style.opacity = "0"), ms);
-    console.log("[Prebuffer test]", text);
+    if (!panel) buildPanel();
+    if (panel.parentElement !== p) p.append(panel);
+    body.textContent = collapsed ? "" : lines(false).join("\n");
   }
 
-  // ---- the visit ----
+  // ==================== THE VISIT ====================
+
   const style = document.createElement("style");
   style.textContent = `.ytpb-busy .ytp-chrome-bottom, .ytpb-busy .ytp-caption-window-container, .ytpb-busy .ytp-spinner { visibility: hidden !important; }`;
 
@@ -117,12 +229,14 @@
     c.style.cssText = `position:absolute;z-index:30;pointer-events:none;background:#000;left:${vr.left - pr.left}px;top:${vr.top - pr.top}px;width:${vr.width}px;height:${vr.height}px`;
     try {
       c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
-    } catch {}
+    } catch (e) {
+      log(`still frame failed (${e.name}), black instead`);
+    }
     p.append(c);
     return c;
   }
 
-  async function visit(v, points) {
+  async function visit(v, todo) {
     if (!style.isConnected) (document.head || document.documentElement).append(style);
     const back = v.currentTime;
     const wasPaused = v.paused;
@@ -135,72 +249,119 @@
     const t0 = performance.now();
     let loaded = 0;
     try {
-      for (const t of points) {
-        v.currentTime = t + 0.05;
-        if (await until(() => isBuffered(v, t, t + LOAD), VISIT_TIMEOUT)) loaded++;
+      for (const r of todo) {
+        r.visit = "loading…";
+        render();
+        const t1 = performance.now();
+        v.currentTime = r.land + 0.05;
+        const ok = await until(() => isBuffered(v, r.land, r.land + LOAD), VISIT_TIMEOUT);
+        r.loadMs = Math.round(performance.now() - t1);
+        r.visit = ok ? "loaded" : "failed";
+        if (ok) loaded++;
+        log(`visit ${fmt(r.land)}: ${visitText(r)}`);
       }
     } finally {
       v.currentTime = back;
-      await until(() => isBuffered(v, back, back + 1) && v.readyState >= 3, VISIT_TIMEOUT);
+      const backOk = await until(() => isBuffered(v, back, back + 1) && v.readyState >= 3, VISIT_TIMEOUT);
       v.muted = wasMuted;
-      if (!wasPaused) v.play().catch(() => {});
+      if (!wasPaused) v.play().catch((e) => log(`resume failed: ${e.name}`));
       still.remove();
       p.classList.remove("ytpb-busy");
+      if (!backOk) log(`back at ${fmt(back)} but not ready after ${VISIT_TIMEOUT}ms`);
     }
-    return { loaded, ms: Math.round(performance.now() - t0) };
+    state.visit = { ms: Math.round(performance.now() - t0), at: back, loaded, count: todo.length };
+    log(`visit done: ${loaded}/${todo.length} loaded in ${state.visit.ms}ms`);
   }
 
-  // ---- per video ----
-  let runFor = null;
+  // ==================== PER VIDEO ====================
+
   async function run() {
     const id = currentVideoId();
-    if (!id || id === runFor) return;
-    runFor = id;
-    let runs;
+    if (!id || id === state?.id) return;
+    state = fresh(id);
+    render();
+    log(`new video ${id}, auto skip categories: ${state.cats.join(", ") || "none"}`);
     try {
-      runs = await landingPoints(id);
+      state.runs = await autoSkips(id, state.cats);
     } catch (e) {
-      return console.warn("[Prebuffer test]", e);
+      state.runs = [];
+      return log(`fetching sections failed: ${e.message}`);
     }
-    if (runFor !== id) return;
-    if (!runs.length) return say("no auto skip sections on this video");
+    if (state?.id !== id) return;
+    log(`${state.runs.length} auto skip(s): ${state.runs.map((r) => `${fmt(r.start)}-${fmt(r.land)}`).join(", ") || "none"}`);
+    if (!state.runs.length) return;
     // After any ads, once the video itself is loaded and playing.
     const ready = await until(() => {
       const v = mainVideo();
       return currentVideoId() === id && v && !inAd() && v.duration > 0 && v.readyState >= 3;
     }, 120000);
-    if (!ready || runFor !== id) return;
+    if (!ready || state?.id !== id) return log("video never became ready (2 min), no visit");
     const v = mainVideo();
-    const points = runs.map((r) => r.end).filter((t) => t < v.duration - 1);
-    const todo = points.filter((t) => !isBuffered(v, t, t + LOAD));
-    if (!todo.length) return say(`${points.length} landing point(s) already loaded`);
-    say(`loading ${todo.length} landing point(s)…`, 20000);
-    const { loaded, ms } = await visit(v, todo);
-    say(`loaded ${loaded} of ${todo.length} landing point(s) (${todo.map(fmt).join(", ")}) in ${ms}ms`);
+    for (const r of state.runs) if (r.land >= v.duration - 1) r.visit = "skipped (ends the video)";
+    const todo = state.runs.filter((r) => r.visit === "waiting");
+    for (const r of todo) if (isBuffered(v, r.land, r.land + LOAD)) r.visit = "already";
+    const need = todo.filter((r) => r.visit === "waiting");
+    if (!need.length) return log("all landing points already loaded, no visit needed");
+    log(`visiting ${need.length} landing point(s)`);
+    await visit(v, need);
   }
+
+  // Every second: is each landing point still loaded? A loaded one turning unloaded was dropped.
+  function tick() {
+    run();
+    const v = mainVideo();
+    if (!state?.runs || !v) return render();
+    if (player()?.classList.contains("ytpb-busy")) return render();
+    for (const r of state.runs) {
+      const now = isBuffered(v, r.land, r.land + 1);
+      if (r.loadedNow === true && !now) {
+        r.dropped++;
+        log(`landing point ${fmt(r.land)} was DROPPED from the buffer (loaded now: ${ranges(v)})`);
+      } else if (r.loadedNow === false && now && r.dropped) log(`landing point ${fmt(r.land)} is loaded again`);
+      r.loadedNow = now;
+    }
+    render();
+  }
+  setInterval(tick, 1000);
+
+  // ==================== SKIPS AND STALLS ====================
 
   // At each auto skip (a jump to a landing point): was it still loaded, and how long did playback wait?
   document.addEventListener(
     "seeking",
     async (e) => {
       const v = e.target;
-      if (v !== mainVideo() || player()?.classList.contains("ytpb-busy")) return;
+      if (v !== mainVideo() || player()?.classList.contains("ytpb-busy") || !state?.runs) return;
       const at = v.currentTime;
-      // Only jumps that land at the end of a section a moment ago (auto skips, not your own seeks).
-      if (!(await isLanding(at))) return;
-      const ready = isBuffered(v, at, at + 1);
+      const r = state.runs.find((x) => Math.abs(x.land - at) < 0.5);
+      if (!r) return log(`seek to ${fmt(at)} (${isBuffered(v, at, at + 1) ? "loaded" : "not loaded"})`);
+      const loaded = isBuffered(v, at, at + 1);
       const t0 = performance.now();
+      const clock = new Date().toLocaleTimeString();
       await until(() => v.readyState >= 3 && !v.seeking, 15000);
-      say(`skip to ${fmt(at)}: ${ready ? "was loaded" : "NOT loaded (dropped?)"}, played after ${Math.round(performance.now() - t0)}ms`);
+      const skip = { clock, loaded, waitMs: Math.round(performance.now() - t0) };
+      r.skips.push(skip);
+      log(`AUTO SKIP to ${fmt(at)}: landing ${loaded ? "was loaded" : "was NOT loaded"}, played after ${skip.waitMs}ms`);
     },
     true
   );
-  let lastRuns = { id: null, runs: [] };
-  async function isLanding(t) {
-    const id = currentVideoId();
-    if (lastRuns.id !== id) lastRuns = { id, runs: await landingPoints(id).catch(() => []) };
-    return lastRuns.runs.some((r) => Math.abs(r.end - t) < 0.5);
-  }
 
-  setInterval(run, 1000);
+  // Every time playback waits for data, and for how long.
+  document.addEventListener(
+    "waiting",
+    (e) => {
+      const v = e.target;
+      if (v !== mainVideo() || !state || player()?.classList.contains("ytpb-busy")) return;
+      const stall = { at: v.currentTime, ms: null };
+      state.stalls.push(stall);
+      if (state.stalls.length > 30) state.stalls.shift();
+      const t0 = performance.now();
+      const done = () => {
+        stall.ms = Math.round(performance.now() - t0);
+        log(`stall at ${fmt(stall.at)} for ${stall.ms}ms`);
+      };
+      v.addEventListener("playing", done, { once: true });
+    },
+    true
+  );
 })();
