@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube SponsorBlock Prebuffer (test)
 // @namespace    https://github.com/zex0s
-// @version      0.4.0
+// @version      0.5.0
 // @description  Test for YouTube SponsorBlock: when a video starts, quickly loads the spot after each auto skip section, so an auto skip lands on video that is already loaded instead of waiting for it. Shows a debug panel with a copyable report.
 // @match        https://www.youtube.com/*
 // @grant        none
@@ -26,7 +26,7 @@
 (function () {
   "use strict";
 
-  const VERSION = "0.4.0";
+  const VERSION = "0.5.0";
   const API = "https://sponsor.ajay.app/api/skipSegments/";
   const LOAD = 5; // seconds after a landing point that must be loaded
   const VISIT_TIMEOUT = 8000;
@@ -56,7 +56,39 @@
     for (let i = 0; i < v.buffered.length; i++) if (v.buffered.start(i) <= from + 1 && v.buffered.end(i) >= to) return true;
     return false;
   };
-  const ranges = (v) => [...Array(v?.buffered.length || 0)].map((_, i) => `${fmt(v.buffered.start(i))}-${fmt(v.buffered.end(i))}`).join(", ") || "none";
+  const rangeText = (b) => [...Array(b?.length || 0)].map((_, i) => `${fmt(b.start(i))}-${fmt(b.end(i))}`).join(", ") || "none";
+  const ranges = (v) => rangeText(v?.buffered);
+
+  // The video's own buffer is only where sound AND picture are both loaded. To see them apart,
+  // keep each buffer YouTube's player makes (MediaSource, or Safari's ManagedMediaSource): their
+  // type says audio or video. Only those made after this script starts (document-start: usually all).
+  const sourceBuffers = [];
+  for (const MS of [window.MediaSource, window.ManagedMediaSource]) {
+    const add = MS?.prototype?.addSourceBuffer;
+    if (!add) continue;
+    MS.prototype.addSourceBuffer = function (type) {
+      const sb = add.call(this, type);
+      sourceBuffers.push({ sb, ms: this, kind: /^audio/.test(type) ? "audio" : "video", type });
+      if (sourceBuffers.length > 20) sourceBuffers.shift();
+      return sb;
+    };
+  }
+  // The newest open source's buffers: "audio 0:00-0:06 | video 0:00-0:19".
+  function trackRanges() {
+    const open = sourceBuffers.filter((s) => s.ms.readyState === "open");
+    const latest = open.length ? open[open.length - 1].ms : null;
+    const mine = open.filter((s) => s.ms === latest);
+    if (!mine.length) return sourceBuffers.length ? "no open source" : "not seen (hooked too late)";
+    return mine
+      .map((s) => {
+        try {
+          return `${s.kind} ${rangeText(s.sb.buffered)}`;
+        } catch {
+          return `${s.kind} (removed)`;
+        }
+      })
+      .join(" | ");
+  }
   function currentVideoId() {
     const u = new URL(location.href);
     return u.searchParams.get("v") || (u.pathname.match(/^\/(?:embed|live)\/([\w-]{11})/) || [])[1] || null;
@@ -185,6 +217,8 @@
     const out = [];
     out.push(`Video ${state.id} · ${fmt(v?.duration)} · ${browser()} · auto skip: ${state.cats.join(", ") || "none"}`);
     out.push(`Now ${fmt(v?.currentTime)} · ${v?.paused ? "paused" : "playing"} · ready ${v?.readyState} · ${inAd() ? "AD · " : ""}loaded: ${ranges(v)}`);
+    out.push(`Tracks: ${trackRanges()}`);
+    out.push(`Sound: ${soundText()}`);
     if (!state.runs) out.push("Auto skips: fetching…");
     else if (!state.runs.length) out.push("Auto skips: none on this video");
     else {
@@ -271,6 +305,23 @@
     if (v) v.muted = m;
   }
 
+  // A notice in the middle of the player while it works, as YouTube SponsorBlock's notices are
+  // made: YouTube's own hold-for-2x pill (.ytp-speedmaster-user-edu), placed by us.
+  function notice(p) {
+    const box = document.createElement("div");
+    box.setAttribute("role", "status");
+    box.style.cssText = "position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:40;pointer-events:none";
+    const pill = document.createElement("div");
+    pill.className = "ytp-speedmaster-user-edu";
+    pill.style.cssText = "position:relative;display:flex;align-items:center;opacity:1";
+    const label = document.createElement("div");
+    label.className = "ytp-speedmaster-label";
+    pill.append(label);
+    box.append(pill);
+    p.append(box);
+    return { set: (text) => (label.textContent = text), remove: () => box.remove() };
+  }
+
   async function visit(todo) {
     if (!style.isConnected) (document.head || document.documentElement).append(style);
     const back = api("getCurrentTime") ?? vid().currentTime;
@@ -278,14 +329,17 @@
     const wasMuted = isMuted();
     const p = player();
     const still = holdFrame(vid());
+    const note = notice(p);
+    note.set("Preloading sponsor skips…");
     p.classList.add("ytpb-busy");
     setMuted(true);
     log(`visit start: from ${fmt(back)}, ${wasPaused ? "paused" : "playing"}, ${wasMuted ? "muted" : "sound on"}, seekTo ${typeof p.seekTo === "function" ? "available" : "MISSING"}, loaded: ${ranges(vid())}`);
     const t0 = performance.now();
     let loaded = 0;
     try {
-      for (const r of todo) {
+      for (const [i, r] of todo.entries()) {
         r.visit = "loading…";
+        if (todo.length > 1) note.set(`Preloading sponsor skips… (${i + 1} of ${todo.length})`);
         render();
         const t1 = performance.now();
         seek(r.land + 0.05);
@@ -310,14 +364,15 @@
       api(wasPaused ? "pauseVideo" : "playVideo");
       setMuted(wasMuted);
       still.remove();
+      note.remove();
       p.classList.remove("ytpb-busy");
       log(
         (backOk ? `back at ${fmt(vid()?.currentTime)}` : `could NOT get back to ${fmt(back)}: at ${fmt(vid()?.currentTime)}`) +
-          `, ${isMuted() ? "muted" : "sound on"}, loaded: ${ranges(vid())}`
+          `, ${isMuted() ? "muted" : "sound on"}, loaded: ${ranges(vid())} (tracks: ${trackRanges()})`
       );
     }
-    // Whether the landing points survive being back (the real question for Safari).
-    setTimeout(() => log(`5s after the visit, loaded: ${ranges(vid())}`), 5000);
+    // Whether the landing points (and the sound) survive being back: logged for 10 seconds.
+    for (const s of [2, 5, 10]) setTimeout(() => log(`${s}s after the visit: loaded ${ranges(vid())} (tracks: ${trackRanges()}); sound: ${soundText()}`), s * 1000);
     state.visit = { ms: Math.round(performance.now() - t0), at: back, loaded, count: todo.length };
     log(`visit done: ${loaded}/${todo.length} loaded in ${state.visit.ms}ms`);
   }
@@ -356,6 +411,43 @@
   }
 
   // Every second: is each landing point still loaded? A loaded one turning unloaded was dropped.
+  // ---- sound ----
+  // Whether sound is actually being played, not just switched on: Safari counts the audio it
+  // decodes (webkitAudioDecodedByteCount); while playing, that count stopping means silence.
+  // Plus the mute and volume of the element and of YouTube's player.
+  let audioBytes = null;
+  let audioFlowing = null; // true / false / null (unknown: paused, or not Safari)
+  let lastSoundKey = "";
+  function soundText() {
+    const v = mainVideo();
+    if (!v) return "no video";
+    const flow = audioFlowing == null ? "?" : audioFlowing ? "yes" : "NO";
+    return (
+      `element #${videoNumbers.get(v) ?? "?"} ${v.muted ? "muted" : "on"} ${Math.round(v.volume * 100)}%` +
+      ` · YouTube ${api("isMuted") ? "muted" : "on"} ${api("getVolume") ?? "?"}%` +
+      ` · audio decoding: ${flow}`
+    );
+  }
+  function checkSound(v) {
+    const bytes = v.webkitAudioDecodedByteCount;
+    if (typeof bytes !== "number" || v.paused || v.seeking || v.readyState < 3) {
+      audioBytes = typeof bytes === "number" ? bytes : null;
+      audioFlowing = null;
+    } else {
+      const flowing = audioBytes != null && bytes > audioBytes;
+      if (audioBytes != null && audioFlowing !== null && flowing !== audioFlowing)
+        log(flowing ? `audio decoding again` : `AUDIO STOPPED while playing (tracks: ${trackRanges()})`);
+      audioFlowing = audioBytes == null ? null : flowing;
+      audioBytes = bytes;
+    }
+    // Any change of mute or volume, by anyone.
+    const key = `${v.muted}|${Math.round(v.volume * 100)}|${api("isMuted")}|${api("getVolume")}`;
+    if (key !== lastSoundKey) {
+      if (lastSoundKey) log(`sound changed: ${soundText()}`);
+      lastSoundKey = key;
+    }
+  }
+
   // Each <video> element YouTube uses gets a number, so a swap (Safari, during jumps) shows in the log.
   const videoNumbers = new WeakMap();
   let videoCount = 0;
@@ -367,7 +459,9 @@
       if (!videoNumbers.has(v)) videoNumbers.set(v, ++videoCount);
       if (lastVideo) log(`video element replaced: now #${videoNumbers.get(v)} (at ${fmt(v.currentTime)}, ${v.muted ? "muted" : "sound on"}, loaded: ${ranges(v)})`);
       lastVideo = v;
+      audioBytes = null; // a new element counts from its own start
     }
+    if (v && state) checkSound(v);
     if (!state?.runs || !v) return render();
     if (player()?.classList.contains("ytpb-busy")) return render();
     for (const r of state.runs) {
