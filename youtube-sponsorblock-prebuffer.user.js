@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube SponsorBlock Prebuffer (test)
 // @namespace    https://github.com/zex0s
-// @version      0.5.0
+// @version      0.6.0
 // @description  Test for YouTube SponsorBlock: when a video starts, quickly loads the spot after each auto skip section, so an auto skip lands on video that is already loaded instead of waiting for it. Shows a debug panel with a copyable report.
 // @match        https://www.youtube.com/*
 // @grant        none
@@ -26,7 +26,7 @@
 (function () {
   "use strict";
 
-  const VERSION = "0.5.0";
+  const VERSION = "0.6.0";
   const API = "https://sponsor.ajay.app/api/skipSegments/";
   const LOAD = 5; // seconds after a landing point that must be loaded
   const VISIT_TIMEOUT = 8000;
@@ -299,15 +299,29 @@
   }
   const near = (t) => Math.abs((vid()?.currentTime ?? -99) - t) < 1.5;
   const isMuted = () => api("isMuted") ?? vid().muted;
-  function setMuted(m) {
-    api(m ? "mute" : "unMute");
+  // Silenced by the element's volume going to 0, not by muting: a test of whether Safari stops
+  // the sound of a video that YouTube's swapped-in element started muted once you switch apps
+  // (0.5.0: sound cut out a few seconds after alt-tabbing, only then). The volume is put back
+  // on whichever element is there at the end. Already muted by you: left alone.
+  let savedVolume = null;
+  function quiet(on) {
     const v = vid();
-    if (v) v.muted = m;
+    if (!v) return;
+    if (on) {
+      if (savedVolume == null) savedVolume = v.volume;
+      if (v.volume !== 0) v.volume = 0;
+    } else if (savedVolume != null) {
+      v.volume = savedVolume;
+      savedVolume = null;
+    }
   }
 
   // A notice in the middle of the player while it works, as YouTube SponsorBlock's notices are
   // made: YouTube's own hold-for-2x pill (.ytp-speedmaster-user-edu), placed by us.
+  // Its progress is a line tracing the pill's edge clockwise from the top centre, like the timer
+  // on YouTube SponsorBlock's notices, but filling up: it eases along to each new amount.
   function notice(p) {
+    const NS = "http://www.w3.org/2000/svg";
     const box = document.createElement("div");
     box.setAttribute("role", "status");
     box.style.cssText = "position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:40;pointer-events:none";
@@ -316,11 +330,54 @@
     pill.style.cssText = "position:relative;display:flex;align-items:center;opacity:1";
     const label = document.createElement("div");
     label.className = "ytp-speedmaster-label";
-    pill.append(label);
+    const svg = document.createElementNS(NS, "svg");
+    svg.style.cssText = "position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none";
+    const edge = document.createElementNS(NS, "path");
+    edge.style.cssText = "fill:none;stroke:rgba(255,255,255,.6);stroke-width:1.5;stroke-linecap:round;transition:stroke-dashoffset .35s linear";
+    svg.append(edge);
+    pill.append(svg, label);
     box.append(pill);
     p.append(box);
-    return { set: (text) => (label.textContent = text), remove: () => box.remove() };
+    let progress = 0;
+    let length = 0;
+    // A rounded pill's outline, inset by half the line, starting at the top centre (as SponsorBlock's).
+    function shape() {
+      const w = pill.offsetWidth;
+      const h = pill.offsetHeight;
+      if (!w || !h) return;
+      const s = 0.75;
+      const r = h / 2 - s;
+      const [L, T, R, B] = [s, s, w - s, h - s];
+      edge.setAttribute(
+        "d",
+        `M${w / 2} ${T}H${R - r}A${r} ${r} 0 0 1 ${R} ${T + r}A${r} ${r} 0 0 1 ${R - r} ${B}` +
+          `H${L + r}A${r} ${r} 0 0 1 ${L} ${B - r}A${r} ${r} 0 0 1 ${L + r} ${T}Z`
+      );
+      length = edge.getTotalLength();
+      edge.style.transition = "none"; // a new size: no easing from the old one
+      edge.style.strokeDasharray = `${length} ${length}`;
+      edge.style.strokeDashoffset = String(length * (1 - progress));
+      void edge.getBoundingClientRect();
+      edge.style.transition = "stroke-dashoffset .35s linear";
+    }
+    return {
+      set(text) {
+        label.textContent = text;
+        shape();
+      },
+      // 0 to 1; never goes back.
+      progress(v) {
+        progress = Math.max(progress, Math.min(1, v));
+        if (length) edge.style.strokeDashoffset = String(length * (1 - progress));
+      },
+      remove: () => box.remove(),
+    };
   }
+  // How far past t the loaded stretch holding t reaches (0 when t isn't loaded).
+  const loadedPast = (v, t) => {
+    for (let i = 0; i < v.buffered.length; i++) if (v.buffered.start(i) <= t + 1 && v.buffered.end(i) > t) return v.buffered.end(i) - t;
+    return 0;
+  };
 
   async function visit(todo) {
     if (!style.isConnected) (document.head || document.documentElement).append(style);
@@ -332,7 +389,7 @@
     const note = notice(p);
     note.set("Preloading sponsor skips…");
     p.classList.add("ytpb-busy");
-    setMuted(true);
+    if (!wasMuted) quiet(true);
     log(`visit start: from ${fmt(back)}, ${wasPaused ? "paused" : "playing"}, ${wasMuted ? "muted" : "sound on"}, seekTo ${typeof p.seekTo === "function" ? "available" : "MISSING"}, loaded: ${ranges(vid())}`);
     const t0 = performance.now();
     let loaded = 0;
@@ -344,8 +401,14 @@
         const t1 = performance.now();
         seek(r.land + 0.05);
         api("playVideo");
-        const ok = await until(() => vid() && isBuffered(vid(), r.land, r.land + LOAD), VISIT_TIMEOUT);
-        setMuted(true); // again, should the element have been swapped meanwhile
+        // Kept at volume 0 throughout, on a swapped-in element too. The notice's line: each landing
+        // point an equal share of 90%, filled as its 5 seconds load; the jump back is the last 10%.
+        const ok = await until(() => {
+          if (!wasMuted) quiet(true);
+          const v = vid();
+          if (v) note.progress((0.9 * (i + Math.min(1, loadedPast(v, r.land) / LOAD))) / todo.length);
+          return v && isBuffered(v, r.land, r.land + LOAD);
+        }, VISIT_TIMEOUT);
         r.loadMs = Math.round(performance.now() - t1);
         r.visit = ok ? "loaded" : "failed";
         if (ok) loaded++;
@@ -361,8 +424,10 @@
         vid().currentTime = back;
         backOk = await until(() => near(back) && vid().readyState >= 3, VISIT_TIMEOUT);
       }
+      note.progress(1);
+      await new Promise((r) => setTimeout(r, 350)); // the line finishes before the notice goes
       api(wasPaused ? "pauseVideo" : "playVideo");
-      setMuted(wasMuted);
+      quiet(false);
       still.remove();
       note.remove();
       p.classList.remove("ytpb-busy");
@@ -422,10 +487,14 @@
     const v = mainVideo();
     if (!v) return "no video";
     const flow = audioFlowing == null ? "?" : audioFlowing ? "yes" : "NO";
+    const tracks = v.audioTracks ? ` · audio tracks on ${[...v.audioTracks].filter((t) => t.enabled).length}/${v.audioTracks.length}` : "";
+    const pip = document.pictureInPictureElement || v.webkitPresentationMode === "picture-in-picture" ? " · PiP" : "";
     return (
-      `element #${videoNumbers.get(v) ?? "?"} ${v.muted ? "muted" : "on"} ${Math.round(v.volume * 100)}%` +
+      `element #${videoNumbers.get(v) ?? "?"} ${v.paused ? "paused" : "playing"} ${v.muted ? "muted" : "on"} ${Math.round(v.volume * 100)}%` +
       ` · YouTube ${api("isMuted") ? "muted" : "on"} ${api("getVolume") ?? "?"}%` +
-      ` · audio decoding: ${flow}`
+      tracks +
+      pip +
+      ` · audio decoding: ${flow === "?" && typeof v.webkitAudioDecodedByteCount !== "number" ? "n/a" : flow}`
     );
   }
   function checkSound(v) {
@@ -452,6 +521,7 @@
   const videoNumbers = new WeakMap();
   let videoCount = 0;
   let lastVideo = null;
+  let awayTicks = 0;
   function tick() {
     run();
     const v = mainVideo();
@@ -462,6 +532,8 @@
       audioBytes = null; // a new element counts from its own start
     }
     if (v && state) checkSound(v);
+    // While you're away (another app or tab), the state every 2 seconds: when the sound goes, this shows it.
+    if (v && state && (document.hidden || !document.hasFocus()) && ++awayTicks % 2 === 0) log(`away: ${soundText()}`);
     if (!state?.runs || !v) return render();
     if (player()?.classList.contains("ytpb-busy")) return render();
     for (const r of state.runs) {
@@ -516,4 +588,21 @@
     },
     true
   );
+
+  // Everything around the sound cutting out: focus, tab visibility, picture-in-picture, and the
+  // video's own play, pause, volume and source events (whichever element is current).
+  const busy = () => (player()?.classList.contains("ytpb-busy") ? " (during preload)" : "");
+  for (const type of ["play", "pause", "volumechange", "emptied", "abort", "ended", "enterpictureinpicture", "leavepictureinpicture", "webkitpresentationmodechanged"]) {
+    document.addEventListener(
+      type,
+      (e) => {
+        if (e.target !== mainVideo() || !state) return;
+        log(`video ${type}${busy()}: ${soundText()}`);
+      },
+      true
+    );
+  }
+  window.addEventListener("blur", (e) => e.target === window && state && log(`window lost focus${busy()}: ${soundText()}`));
+  window.addEventListener("focus", (e) => e.target === window && state && log(`window got focus${busy()}: ${soundText()}`));
+  document.addEventListener("visibilitychange", () => state && log(`tab ${document.hidden ? "hidden" : "visible"}${busy()}: ${soundText()}`));
 })();
