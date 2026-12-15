@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube SponsorBlock
 // @namespace    https://github.com/zex0s
-// @version      1.9.9
+// @version      1.10.0
 // @description  Skips sponsors and other segments using SponsorBlock data, automatically or with a skip button, colours them on the progress bar and shows a notice when it skips. Settings are in the player settings menu.
 // @match        https://www.youtube.com/*
 // @grant        none
@@ -18,7 +18,7 @@
   "use strict";
 
   const API = "https://sponsor.ajay.app/api/skipSegments/";
-  const VERSION = "1.9.9"; // keep in step with @version above (shown at the bottom of the menu)
+  const VERSION = "1.10.0"; // keep in step with @version above (shown at the bottom of the menu)
   const CATEGORIES = {
     // Defaults for a new user. skip: auto skip; manual: skip button; bar/graph: where the
     // colour shows; endCountdown: off, last5 or whole. Notices are on for all of them unless
@@ -71,6 +71,10 @@
   // "most replayed" graph up to where playback is, like the red bar's played part (on by default).
   const GRAPH_PLAYED_STORE = "ytsb-graph-played";
   let graphPlayed = localStorage.getItem(GRAPH_PLAYED_STORE) !== "false";
+  // Skip button follows the controls: above them while they show, lower down when they hide (on
+  // by default). Off: it stays where it is with the controls showing, above them, all the time.
+  const SKIP_FOLLOWS_STORE = "ytsb-skip-follows";
+  let skipFollows = localStorage.getItem(SKIP_FOLLOWS_STORE) !== "false";
   const percent = (v) => Math.round(v * 100) + "%";
   // How long one-off notices stay up, 1 to 10 seconds in half seconds (default 3).
   const NOTICE_STORE = "ytsb-notice-seconds";
@@ -169,7 +173,8 @@
     .ytsb-skipwrap.ytsb-show { opacity: 1; pointer-events: auto; }
     .ytsb-pill { display: flex; align-items: center; height: 40px; border-radius: 20px; overflow: hidden;
       background: rgba(0, 0, 0, .6); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14); }
-    .ytp-autohide .ytsb-skipwrap { bottom: 24px; }
+    /* Unless it stays put (Skip button follows controls off): then it keeps this place throughout. */
+    .ytp-autohide:not(.ytsb-skip-fixed) .ytsb-skipwrap { bottom: 24px; }
     .ytsb-dwrap { display: flex; align-items: center; flex: none; width: 0; height: 100%; overflow: hidden; transition: width .25s ease; }
     .ytsb-skipwrap:hover .ytsb-dwrap, .ytsb-skipwrap:focus-within .ytsb-dwrap { width: 40px; }
     .ytsb-dismiss { display: flex; align-items: center; justify-content: center; flex: none; width: 32px; height: 32px;
@@ -229,7 +234,7 @@
     .ytsb-toast[data-pos^=top] { top: 0; }
     .ytsb-toast[data-pos^=bottom] { bottom: 80px; transition: opacity .2s, bottom .25s; }
     /* A bottom-right notice moves up above the skip button while it shows (they would sit on top of each other). */
-    .ytsb-has-skip:not(.ytp-autohide) .ytsb-toast[data-pos=bottom-right] { bottom: 128px; }
+    .ytsb-has-skip:is(:not(.ytp-autohide), .ytsb-skip-fixed) .ytsb-toast[data-pos=bottom-right] { bottom: 128px; }
     .ytsb-toast[data-pos$=left] { left: 20px; }
     .ytsb-toast[data-pos$=right] { right: 20px; }
     .ytsb-toast[data-pos=bottom-right] { right: max(20px, var(--ytsb-wm, 0px)); }
@@ -819,7 +824,8 @@
   // exclusive access tag 1, bar strength 5, graph strength 5 (in 5% steps), notification length 5
   // (half seconds from 1s); then per category, in order: skip 2, bar 1, graph 1, end countdown 2,
   // custom colour 1 (+24 bits of the colour when set); then the groups added later, each a 1 bit
-  // and its fields: 1.9.8, played part on graph 1. The last character is a check.
+  // and its fields: 1.9.8, played part on graph 1; 1.10.0, skip button follows controls 1.
+  // The last character is a check.
   //
   // APPEND ONLY, so older versions can read codes from newer ones: anything added later (a
   // setting, a category, a per-category field) goes after everything above, and option lists
@@ -868,6 +874,8 @@
     // New groups go here, in order, each starting with put(1, 1).
     put(1, 1); // group 1 (1.9.8): played part on graph 1
     put(graphPlayed ? 1 : 0, 1);
+    put(1, 1); // group 2 (1.10.0): skip button follows controls 1
+    put(skipFollows ? 1 : 0, 1);
     while (bits.length % 5) bits.push(0);
     let out = "";
     for (let i = 0; i < bits.length; i += 5) out += CODE_ALPHABET[bits.slice(i, i + 5).reduce((a, b) => a * 2 + b, 0)];
@@ -925,8 +933,11 @@
       //   if (more()) next.someSetting = pick(SOME_OPTIONS, get(2), someSetting);
       // Groups after the last one this version knows (from a newer version) are ignored.
       next.graphPlayed = more() ? get(1) === 1 : graphPlayed; // group 1 (1.9.8)
-      ({ position, barMode, countdown, lengthNotice, videoLabelOn, barStrength, graphStrength, noticeSeconds, graphPlayed } = next);
+      next.skipFollows = more() ? get(1) === 1 : skipFollows; // group 2 (1.10.0)
+      ({ position, barMode, countdown, lengthNotice, videoLabelOn, barStrength, graphStrength, noticeSeconds, graphPlayed, skipFollows } = next);
       localStorage.setItem(GRAPH_PLAYED_STORE, String(graphPlayed));
+      localStorage.setItem(SKIP_FOLLOWS_STORE, String(skipFollows));
+      player()?.classList.toggle("ytsb-skip-fixed", !skipFollows);
       localStorage.setItem(POSITION_STORE, position);
       localStorage.setItem(BAR_STORE, barMode);
       localStorage.setItem(COUNTDOWN_STORE, String(countdown));
@@ -1265,6 +1276,7 @@
     const p = player();
     if (!p) return;
     fitWatermark(p);
+    p.classList.toggle("ytsb-skip-fixed", !skipFollows);
     // One button even where segments overlap: the one the bar shows on top (and the
     // section notice names), so a sponsor made manual by landing in it beats self-promotion.
     const here = buttonsAt(t);
@@ -1821,6 +1833,8 @@
     "Graph colour strength": "How much the section colours replace the white of the Most replayed graph.",
     "Played part on graph":
       "Also colour the Most replayed graph for every section shown on the bar, up to where you are in the video.",
+    "Skip button follows controls":
+      "Move the skip button down when the player controls hide, and back up above them when they show. Off: it stays above the controls all the time.",
     "Countdown before Auto skip": "Count down 5 seconds before an auto skip. Click the countdown to cancel that skip.",
     "Exclusive access tag": "Show a tag when the whole video is labelled, such as exclusive access or a sponsored video.",
     "Section length notice": "When a section you watch starts, show how long it lasts. Click it to skip the section.",
@@ -2303,6 +2317,19 @@
             localStorage.setItem(GRAPH_PLAYED_STORE, String(graphPlayed));
             r.setAttribute("aria-checked", String(graphPlayed));
             drawBar(); // the graph's colours change right away
+          },
+        }),
+        menuRow({
+          label: "Skip button follows controls",
+          icon: menuIcon("M12 5.83 15.17 9l1.41-1.41L12 3 7.41 7.59 8.83 9 12 5.83zm0 12.34L8.83 15l-1.41 1.41L12 21l4.59-4.59L15.17 15 12 18.17z"),
+          role: "menuitemcheckbox",
+          checked: skipFollows,
+          content: el("div", { className: "ytp-menuitem-toggle-checkbox" }),
+          onclick: (r) => {
+            skipFollows = !skipFollows;
+            localStorage.setItem(SKIP_FOLLOWS_STORE, String(skipFollows));
+            r.setAttribute("aria-checked", String(skipFollows));
+            player()?.classList.toggle("ytsb-skip-fixed", !skipFollows);
           },
         }),
         menuRow({
