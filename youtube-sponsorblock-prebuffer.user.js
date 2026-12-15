@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube SponsorBlock Prebuffer (test)
 // @namespace    https://github.com/zex0s
-// @version      0.6.0
+// @version      0.7.0
 // @description  Test for YouTube SponsorBlock: when a video starts, quickly loads the spot after each auto skip section, so an auto skip lands on video that is already loaded instead of waiting for it. Shows a debug panel with a copyable report.
 // @match        https://www.youtube.com/*
 // @grant        none
@@ -26,7 +26,7 @@
 (function () {
   "use strict";
 
-  const VERSION = "0.6.0";
+  const VERSION = "0.7.0";
   const API = "https://sponsor.ajay.app/api/skipSegments/";
   const LOAD = 5; // seconds after a landing point that must be loaded
   const VISIT_TIMEOUT = 8000;
@@ -465,6 +465,15 @@
       return currentVideoId() === id && v && !inAd() && v.duration > 0 && v.readyState >= 3;
     }, 120000);
     if (!ready || state?.id !== id) return log("video never became ready (2 min), no visit");
+    // And settled: about 3 seconds played and 10 seconds ahead loaded. Jumping away straight at the
+    // start (a second loaded) went with Safari's YouTube swapping in a new video element, whose sound
+    // Safari then cut once you switched apps. Paused at the start: it waits for you to play.
+    log("waiting for playback to settle (3s played, 10s ahead loaded)");
+    const settled = await until(() => {
+      const v = mainVideo();
+      return currentVideoId() === id && v && !inAd() && !v.paused && v.currentTime >= 3 && loadedPast(v, v.currentTime) >= 10;
+    }, 600000);
+    if (!settled || state?.id !== id) return log("playback never settled, no visit");
     const v = mainVideo();
     for (const r of state.runs) if (r.land >= v.duration - 1) r.visit = "skipped (ends the video)";
     const todo = state.runs.filter((r) => r.visit === "waiting");
@@ -489,11 +498,15 @@
     const flow = audioFlowing == null ? "?" : audioFlowing ? "yes" : "NO";
     const tracks = v.audioTracks ? ` · audio tracks on ${[...v.audioTracks].filter((t) => t.enabled).length}/${v.audioTracks.length}` : "";
     const pip = document.pictureInPictureElement || v.webkitPresentationMode === "picture-in-picture" ? " · PiP" : "";
+    // What macOS shows as now playing (YouTube sets it): background sound may depend on it.
+    const ms = navigator.mediaSession;
+    const nowPlaying = ms ? ` · now playing: ${ms.playbackState}${ms.metadata?.title ? "" : ", no title"}` : "";
     return (
       `element #${videoNumbers.get(v) ?? "?"} ${v.paused ? "paused" : "playing"} ${v.muted ? "muted" : "on"} ${Math.round(v.volume * 100)}%` +
       ` · YouTube ${api("isMuted") ? "muted" : "on"} ${api("getVolume") ?? "?"}%` +
       tracks +
       pip +
+      nowPlaying +
       ` · audio decoding: ${flow === "?" && typeof v.webkitAudioDecodedByteCount !== "number" ? "n/a" : flow}`
     );
   }
