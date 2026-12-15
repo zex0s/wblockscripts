@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube SponsorBlock Prebuffer (test)
 // @namespace    https://github.com/zex0s
-// @version      0.2.0
+// @version      0.3.0
 // @description  Test for YouTube SponsorBlock: when a video starts, quickly loads the spot after each auto skip section, so an auto skip lands on video that is already loaded instead of waiting for it. Shows a debug panel with a copyable report.
 // @match        https://www.youtube.com/*
 // @grant        none
@@ -26,7 +26,7 @@
 (function () {
   "use strict";
 
-  const VERSION = "0.2.0";
+  const VERSION = "0.3.0";
   const API = "https://sponsor.ajay.app/api/skipSegments/";
   const LOAD = 5; // seconds after a landing point that must be loaded
   const VISIT_TIMEOUT = 8000;
@@ -121,7 +121,7 @@
     panel = document.createElement("div");
     panel.className = "ytpb-panel";
     panel.style.cssText =
-      "position:absolute;left:12px;top:12px;z-index:100;max-width:min(460px,70%);max-height:70%;overflow:auto;" +
+      "position:fixed;left:12px;top:12px;z-index:2147483647;max-width:min(460px,60vw);max-height:60vh;overflow:auto;" +
       "padding:6px 8px;border-radius:8px;background:rgba(0,0,0,.78);color:#fff;font:11px/1.45 ui-monospace,Menlo,monospace;" +
       "white-space:pre-wrap;user-select:text;cursor:auto";
     // Keep clicks and keys in the panel from reaching the player (pause, seek and so on).
@@ -205,12 +205,23 @@
   }
   const report = () => [`Prebuffer test ${VERSION} report`, ...lines(true)].join("\n");
 
+  // On the page itself (Safari didn't show it inside the player), over the player's top-left
+  // corner; in fullscreen inside the fullscreen element, as nothing else shows then.
   function render() {
-    const p = player();
-    if (!p) return;
-    if (!panel) buildPanel();
-    if (panel.parentElement !== p) p.append(panel);
-    body.textContent = collapsed ? "" : lines(false).join("\n");
+    try {
+      if (!panel) buildPanel();
+      const home = document.fullscreenElement || document.webkitFullscreenElement || document.body;
+      if (!home) return;
+      if (panel.parentElement !== home) home.append(panel);
+      const r = player()?.getBoundingClientRect();
+      const visible = r && r.width > 0;
+      panel.style.display = visible || state ? "" : "none"; // not on pages without a video
+      panel.style.left = (visible ? Math.max(r.left, 0) : 0) + 12 + "px";
+      panel.style.top = (visible ? Math.max(r.top, 0) : 0) + 12 + "px";
+      body.textContent = collapsed ? "" : lines(false).join("\n");
+    } catch (e) {
+      console.warn("[Prebuffer test] panel", e);
+    }
   }
 
   // ==================== THE VISIT ====================
@@ -236,6 +247,16 @@
     return c;
   }
 
+  // Jumps go through YouTube's own player (seekTo), not the video's currentTime: in Safari the
+  // player undid a currentTime jump back. The video plays (muted, under the still frame) while a
+  // landing point loads: a paused player may not load anything.
+  function seek(t) {
+    const p = player();
+    if (typeof p?.seekTo === "function") p.seekTo(t, true);
+    else mainVideo().currentTime = t;
+  }
+  const near = (v, t) => Math.abs(v.currentTime - t) < 1.5;
+
   async function visit(v, todo) {
     if (!style.isConnected) (document.head || document.documentElement).append(style);
     const back = v.currentTime;
@@ -245,7 +266,7 @@
     const still = holdFrame(v);
     p.classList.add("ytpb-busy");
     v.muted = true;
-    v.pause();
+    log(`visit start: from ${fmt(back)}, ${wasPaused ? "paused" : "playing"}, seekTo ${typeof p.seekTo === "function" ? "available" : "MISSING"}`);
     const t0 = performance.now();
     let loaded = 0;
     try {
@@ -253,21 +274,29 @@
         r.visit = "loading…";
         render();
         const t1 = performance.now();
-        v.currentTime = r.land + 0.05;
+        seek(r.land + 0.05);
+        if (v.paused) v.play().catch(() => {});
         const ok = await until(() => isBuffered(v, r.land, r.land + LOAD), VISIT_TIMEOUT);
         r.loadMs = Math.round(performance.now() - t1);
         r.visit = ok ? "loaded" : "failed";
         if (ok) loaded++;
-        log(`visit ${fmt(r.land)}: ${visitText(r)}`);
+        log(`visit ${fmt(r.land)}: ${visitText(r)} (now at ${fmt(v.currentTime)}, ${v.paused ? "paused" : "playing"}, loaded: ${ranges(v)})`);
       }
     } finally {
-      v.currentTime = back;
-      const backOk = await until(() => isBuffered(v, back, back + 1) && v.readyState >= 3, VISIT_TIMEOUT);
+      // Back where it was, checked: tried twice, the second time on the video itself.
+      seek(back);
+      let backOk = await until(() => near(v, back) && v.readyState >= 3, VISIT_TIMEOUT);
+      if (!backOk) {
+        log(`back: still at ${fmt(v.currentTime)} after seekTo(${fmt(back)}), trying currentTime`);
+        v.currentTime = back;
+        backOk = await until(() => near(v, back) && v.readyState >= 3, VISIT_TIMEOUT);
+      }
+      if (wasPaused) v.pause();
+      else if (v.paused) v.play().catch((e) => log(`resume failed: ${e.name}`));
       v.muted = wasMuted;
-      if (!wasPaused) v.play().catch((e) => log(`resume failed: ${e.name}`));
       still.remove();
       p.classList.remove("ytpb-busy");
-      if (!backOk) log(`back at ${fmt(back)} but not ready after ${VISIT_TIMEOUT}ms`);
+      log(backOk ? `back at ${fmt(v.currentTime)}` : `could NOT get back to ${fmt(back)}: at ${fmt(v.currentTime)}`);
     }
     state.visit = { ms: Math.round(performance.now() - t0), at: back, loaded, count: todo.length };
     log(`visit done: ${loaded}/${todo.length} loaded in ${state.visit.ms}ms`);
