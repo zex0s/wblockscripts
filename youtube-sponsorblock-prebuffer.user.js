@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube SponsorBlock Prebuffer (test)
 // @namespace    https://github.com/zex0s
-// @version      0.3.0
+// @version      0.3.1
 // @description  Test for YouTube SponsorBlock: when a video starts, quickly loads the spot after each auto skip section, so an auto skip lands on video that is already loaded instead of waiting for it. Shows a debug panel with a copyable report.
 // @match        https://www.youtube.com/*
 // @grant        none
@@ -26,7 +26,7 @@
 (function () {
   "use strict";
 
-  const VERSION = "0.3.0";
+  const VERSION = "0.3.1";
   const API = "https://sponsor.ajay.app/api/skipSegments/";
   const LOAD = 5; // seconds after a landing point that must be loaded
   const VISIT_TIMEOUT = 8000;
@@ -50,8 +50,10 @@
         setTimeout(poll, 100);
       })();
     });
+  // A stretch from about "from" to "to". About: Safari's loaded stretch after a jump starts where
+  // the jump landed (or a moment after), not before it as Chrome's does.
   const isBuffered = (v, from, to) => {
-    for (let i = 0; i < v.buffered.length; i++) if (v.buffered.start(i) <= from + 0.1 && v.buffered.end(i) >= to) return true;
+    for (let i = 0; i < v.buffered.length; i++) if (v.buffered.start(i) <= from + 1 && v.buffered.end(i) >= to) return true;
     return false;
   };
   const ranges = (v) => [...Array(v?.buffered.length || 0)].map((_, i) => `${fmt(v.buffered.start(i))}-${fmt(v.buffered.end(i))}`).join(", ") || "none";
@@ -266,7 +268,7 @@
     const still = holdFrame(v);
     p.classList.add("ytpb-busy");
     v.muted = true;
-    log(`visit start: from ${fmt(back)}, ${wasPaused ? "paused" : "playing"}, seekTo ${typeof p.seekTo === "function" ? "available" : "MISSING"}`);
+    log(`visit start: from ${fmt(back)}, ${wasPaused ? "paused" : "playing"}, seekTo ${typeof p.seekTo === "function" ? "available" : "MISSING"}, loaded: ${ranges(v)}`);
     const t0 = performance.now();
     let loaded = 0;
     try {
@@ -296,8 +298,10 @@
       v.muted = wasMuted;
       still.remove();
       p.classList.remove("ytpb-busy");
-      log(backOk ? `back at ${fmt(v.currentTime)}` : `could NOT get back to ${fmt(back)}: at ${fmt(v.currentTime)}`);
+      log(backOk ? `back at ${fmt(v.currentTime)}, loaded: ${ranges(v)}` : `could NOT get back to ${fmt(back)}: at ${fmt(v.currentTime)}`);
     }
+    // Whether the landing points survive being back (the real question for Safari).
+    setTimeout(() => log(`5s after the visit, loaded: ${ranges(v)}`), 5000);
     state.visit = { ms: Math.round(performance.now() - t0), at: back, loaded, count: todo.length };
     log(`visit done: ${loaded}/${todo.length} loaded in ${state.visit.ms}ms`);
   }
