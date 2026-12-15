@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube SponsorBlock Prebuffer (test)
 // @namespace    https://github.com/zex0s
-// @version      0.3.1
+// @version      0.4.0
 // @description  Test for YouTube SponsorBlock: when a video starts, quickly loads the spot after each auto skip section, so an auto skip lands on video that is already loaded instead of waiting for it. Shows a debug panel with a copyable report.
 // @match        https://www.youtube.com/*
 // @grant        none
@@ -26,7 +26,7 @@
 (function () {
   "use strict";
 
-  const VERSION = "0.3.1";
+  const VERSION = "0.4.0";
   const API = "https://sponsor.ajay.app/api/skipSegments/";
   const LOAD = 5; // seconds after a landing point that must be loaded
   const VISIT_TIMEOUT = 8000;
@@ -249,26 +249,38 @@
     return c;
   }
 
-  // Jumps go through YouTube's own player (seekTo), not the video's currentTime: in Safari the
-  // player undid a currentTime jump back. The video plays (muted, under the still frame) while a
-  // landing point loads: a paused player may not load anything.
+  // Everything goes through YouTube's own player (seekTo, mute, playVideo...), and any look at
+  // the video takes the element there is now (vid()): in Safari YouTube swaps the <video> element
+  // during a jump, so one held from before is a dead copy (muting it left the real one playing
+  // aloud, and unmuting it left the real one silent). The video plays (muted, under the still
+  // frame) while a landing point loads: a paused player may not load anything.
+  const vid = () => mainVideo();
+  const api = (name, ...args) => {
+    const p = player();
+    return typeof p?.[name] === "function" ? p[name](...args) : undefined;
+  };
   function seek(t) {
-    const p = player();
-    if (typeof p?.seekTo === "function") p.seekTo(t, true);
-    else mainVideo().currentTime = t;
+    if (typeof player()?.seekTo === "function") player().seekTo(t, true);
+    else vid().currentTime = t;
   }
-  const near = (v, t) => Math.abs(v.currentTime - t) < 1.5;
+  const near = (t) => Math.abs((vid()?.currentTime ?? -99) - t) < 1.5;
+  const isMuted = () => api("isMuted") ?? vid().muted;
+  function setMuted(m) {
+    api(m ? "mute" : "unMute");
+    const v = vid();
+    if (v) v.muted = m;
+  }
 
-  async function visit(v, todo) {
+  async function visit(todo) {
     if (!style.isConnected) (document.head || document.documentElement).append(style);
-    const back = v.currentTime;
-    const wasPaused = v.paused;
-    const wasMuted = v.muted;
+    const back = api("getCurrentTime") ?? vid().currentTime;
+    const wasPaused = vid().paused;
+    const wasMuted = isMuted();
     const p = player();
-    const still = holdFrame(v);
+    const still = holdFrame(vid());
     p.classList.add("ytpb-busy");
-    v.muted = true;
-    log(`visit start: from ${fmt(back)}, ${wasPaused ? "paused" : "playing"}, seekTo ${typeof p.seekTo === "function" ? "available" : "MISSING"}, loaded: ${ranges(v)}`);
+    setMuted(true);
+    log(`visit start: from ${fmt(back)}, ${wasPaused ? "paused" : "playing"}, ${wasMuted ? "muted" : "sound on"}, seekTo ${typeof p.seekTo === "function" ? "available" : "MISSING"}, loaded: ${ranges(vid())}`);
     const t0 = performance.now();
     let loaded = 0;
     try {
@@ -277,31 +289,35 @@
         render();
         const t1 = performance.now();
         seek(r.land + 0.05);
-        if (v.paused) v.play().catch(() => {});
-        const ok = await until(() => isBuffered(v, r.land, r.land + LOAD), VISIT_TIMEOUT);
+        api("playVideo");
+        const ok = await until(() => vid() && isBuffered(vid(), r.land, r.land + LOAD), VISIT_TIMEOUT);
+        setMuted(true); // again, should the element have been swapped meanwhile
         r.loadMs = Math.round(performance.now() - t1);
         r.visit = ok ? "loaded" : "failed";
         if (ok) loaded++;
-        log(`visit ${fmt(r.land)}: ${visitText(r)} (now at ${fmt(v.currentTime)}, ${v.paused ? "paused" : "playing"}, loaded: ${ranges(v)})`);
+        const v = vid();
+        log(`visit ${fmt(r.land)}: ${visitText(r)} (now at ${fmt(v?.currentTime)}, ${v?.paused ? "paused" : "playing"}, loaded: ${ranges(v)})`);
       }
     } finally {
       // Back where it was, checked: tried twice, the second time on the video itself.
       seek(back);
-      let backOk = await until(() => near(v, back) && v.readyState >= 3, VISIT_TIMEOUT);
+      let backOk = await until(() => near(back) && vid().readyState >= 3, VISIT_TIMEOUT);
       if (!backOk) {
-        log(`back: still at ${fmt(v.currentTime)} after seekTo(${fmt(back)}), trying currentTime`);
-        v.currentTime = back;
-        backOk = await until(() => near(v, back) && v.readyState >= 3, VISIT_TIMEOUT);
+        log(`back: still at ${fmt(vid()?.currentTime)} after seekTo(${fmt(back)}), trying currentTime`);
+        vid().currentTime = back;
+        backOk = await until(() => near(back) && vid().readyState >= 3, VISIT_TIMEOUT);
       }
-      if (wasPaused) v.pause();
-      else if (v.paused) v.play().catch((e) => log(`resume failed: ${e.name}`));
-      v.muted = wasMuted;
+      api(wasPaused ? "pauseVideo" : "playVideo");
+      setMuted(wasMuted);
       still.remove();
       p.classList.remove("ytpb-busy");
-      log(backOk ? `back at ${fmt(v.currentTime)}, loaded: ${ranges(v)}` : `could NOT get back to ${fmt(back)}: at ${fmt(v.currentTime)}`);
+      log(
+        (backOk ? `back at ${fmt(vid()?.currentTime)}` : `could NOT get back to ${fmt(back)}: at ${fmt(vid()?.currentTime)}`) +
+          `, ${isMuted() ? "muted" : "sound on"}, loaded: ${ranges(vid())}`
+      );
     }
     // Whether the landing points survive being back (the real question for Safari).
-    setTimeout(() => log(`5s after the visit, loaded: ${ranges(v)}`), 5000);
+    setTimeout(() => log(`5s after the visit, loaded: ${ranges(vid())}`), 5000);
     state.visit = { ms: Math.round(performance.now() - t0), at: back, loaded, count: todo.length };
     log(`visit done: ${loaded}/${todo.length} loaded in ${state.visit.ms}ms`);
   }
@@ -336,13 +352,22 @@
     const need = todo.filter((r) => r.visit === "waiting");
     if (!need.length) return log("all landing points already loaded, no visit needed");
     log(`visiting ${need.length} landing point(s)`);
-    await visit(v, need);
+    await visit(need);
   }
 
   // Every second: is each landing point still loaded? A loaded one turning unloaded was dropped.
+  // Each <video> element YouTube uses gets a number, so a swap (Safari, during jumps) shows in the log.
+  const videoNumbers = new WeakMap();
+  let videoCount = 0;
+  let lastVideo = null;
   function tick() {
     run();
     const v = mainVideo();
+    if (v && v !== lastVideo) {
+      if (!videoNumbers.has(v)) videoNumbers.set(v, ++videoCount);
+      if (lastVideo) log(`video element replaced: now #${videoNumbers.get(v)} (at ${fmt(v.currentTime)}, ${v.muted ? "muted" : "sound on"}, loaded: ${ranges(v)})`);
+      lastVideo = v;
+    }
     if (!state?.runs || !v) return render();
     if (player()?.classList.contains("ytpb-busy")) return render();
     for (const r of state.runs) {
