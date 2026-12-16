@@ -1,11 +1,11 @@
 // ==UserScript==
-// @name         Twitter Scroll Refresh
+// @name         X Scroll Refresh
 // @name:zh-CN   Twitter 滚轮刷新
-// @namespace    https://github.com/Xeron2000/twitter-scroll-refresh
-// @version      1.4.0
-// @description  Refresh Twitter timeline by scrolling up at the top of the page
+// @namespace    https://github.com/zex0s/wblockscripts
+// @version      1.4.0-zx.1
+// @description  Refresh Twitter timeline by scrolling up at the top of the page. Notification styled like X and placed above the feed.
 // @description:zh-CN  在Twitter顶部向上滚动时自动刷新获取新帖子
-// @author       Xeron
+// @author       Xeron (modified by zex0s)
 // @match        https://x.com/home
 // @match        https://x.com/home/*
 // @icon         https://abs.twimg.com/favicons/twitter.2.ico
@@ -16,8 +16,8 @@
 // @grant        GM_getValue
 // @grant        GM_registerMenuCommand
 // @run-at       document-idle
-// @downloadURL https://update.greasyfork.org/scripts/537323/Twitter%20Scroll%20Refresh.user.js
-// @updateURL https://update.greasyfork.org/scripts/537323/Twitter%20Scroll%20Refresh.meta.js
+// @downloadURL  https://raw.githubusercontent.com/zex0s/wblockscripts/main/x-scroll-refresh.user.js
+// @updateURL    https://raw.githubusercontent.com/zex0s/wblockscripts/main/x-scroll-refresh.user.js
 // ==/UserScript==
 
 /**
@@ -125,6 +125,35 @@
      * Show notification
      * 显示通知
      */
+    /**
+     * Colours of X's own menus/popovers for the current theme (Light, Dim or Lights out).
+     */
+    function xThemeColors() {
+        const bg = getComputedStyle(document.body).backgroundColor || 'rgb(0, 0, 0)';
+        const [r, g, b] = (bg.match(/\d+/g) || [0, 0, 0]).map(Number);
+        const dark = r * 0.299 + g * 0.587 + b * 0.114 < 128;
+        return dark
+            ? { bg, fg: 'rgb(231, 233, 234)', shadow: 'rgba(255, 255, 255, 0.2) 0 0 15px, rgba(255, 255, 255, 0.15) 0 0 3px 1px' }
+            : { bg, fg: 'rgb(15, 20, 25)', shadow: 'rgba(101, 119, 134, 0.2) 0 0 15px, rgba(101, 119, 134, 0.15) 0 0 3px 1px' };
+    }
+
+    /**
+     * Where the pill goes: centred on the timeline column, just below its sticky
+     * header (the For you / Following tabs), so it covers no buttons.
+     */
+    function pillAnchor() {
+        const column = document.querySelector('[data-testid="primaryColumn"]');
+        if (!column) return { top: 20, left: window.innerWidth / 2 };
+        const col = column.getBoundingClientRect();
+        const tabs = column.querySelector('[role="tablist"]');
+        const top = tabs ? tabs.getBoundingClientRect().bottom : Math.max(col.top, 0) + 53;
+        return { top: top + 12, left: col.left + col.width / 2 };
+    }
+
+    /**
+     * Show notification
+     * 显示通知
+     */
     function showNotification(message, duration = 2000) {
         if (!CONFIG.SHOW_NOTIFICATIONS) return;
 
@@ -132,26 +161,26 @@
         const existing = document.getElementById('twitter-scroll-refresh-notification');
         if (existing) existing.remove();
 
+        const colors = xThemeColors();
+        const anchor = pillAnchor();
         const notification = document.createElement('div');
         notification.id = 'twitter-scroll-refresh-notification';
         notification.style.cssText = `
             position: fixed;
-            top: 20px;
-            right: 20px;
-            background: rgba(29, 161, 242, 0.95);
-            color: white;
-            padding: 12px 16px;
-            border-radius: 8px;
-            font-size: 14px;
-            font-weight: 500;
+            top: ${anchor.top}px;
+            left: ${anchor.left}px;
+            background: ${colors.bg};
+            color: ${colors.fg};
+            padding: 8px 16px;
+            border-radius: 9999px;
+            font: 700 15px/20px TwitterChirp, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            white-space: nowrap;
             z-index: 10001;
-            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
-            backdrop-filter: blur(10px);
+            box-shadow: ${colors.shadow};
             opacity: 0;
-            transform: translateX(100%);
-            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+            transform: translate(-50%, -8px);
+            transition: opacity 0.2s ease, transform 0.2s ease;
             pointer-events: none;
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
         `;
         notification.textContent = message;
         document.body.appendChild(notification);
@@ -159,19 +188,19 @@
         // Animate in
         requestAnimationFrame(() => {
             notification.style.opacity = '1';
-            notification.style.transform = 'translateX(0)';
+            notification.style.transform = 'translate(-50%, 0)';
         });
 
         // Auto remove
         setTimeout(() => {
             if (notification.parentNode) {
                 notification.style.opacity = '0';
-                notification.style.transform = 'translateX(100%)';
+                notification.style.transform = 'translate(-50%, -8px)';
                 setTimeout(() => {
                     if (notification.parentNode) {
                         notification.remove();
                     }
-                }, 300);
+                }, 200);
             }
         }, duration);
     }

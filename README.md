@@ -22,6 +22,14 @@ Fixes the X / Twitter feed going black in Safari after you open a tweet and go b
 
 Install: [x-safari-back-black-fix.user.js](https://raw.githubusercontent.com/zex0s/wblockscripts/main/x-safari-back-black-fix.user.js)
 
+## X Scroll Refresh
+
+Scroll up while at the top of your X home timeline to refresh it. Shift + scroll up jumps to the top. The notification is a pill in X's own style that follows its Light, Dim and Lights out themes, shown centred above the feed just below the For you / Following tabs so it covers no buttons. If you have the original Twitter Scroll Refresh installed, remove it.
+
+Install: [x-scroll-refresh.user.js](https://raw.githubusercontent.com/zex0s/wblockscripts/main/x-scroll-refresh.user.js)
+
+Modified from [Twitter Scroll Refresh](https://github.com/Xeron2000/twitter-scroll-refresh) by Xeron (MIT).
+
 ## ytpip
 
 Adds a Picture-in-Picture button to the YouTube player controls (youtube.com and youtube-nocookie.com embeds). Click it to pop the video out; click again to bring it back.
