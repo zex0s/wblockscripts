@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Real-Debrid Open in IINA
 // @namespace    http://tampermonkey.net/
-// @version      1.0
+// @version      1.1
 // @description  Adds a small IINA button next to every download link on real-debrid.com, which opens the original file in IINA
 // @match        https://real-debrid.com/*
 // @run-at       document-end
@@ -41,6 +41,7 @@
       let after = a;
       while (after.nextElementSibling && after.nextElementSibling.classList.contains('rdinf-btn')) after = after.nextElementSibling;
       after.after(btn);
+      a.parentElement.style.whiteSpace = 'nowrap'; // keep the buttons on the link's line
     });
   }
 

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Real-Debrid Open in Infuse
 // @namespace    http://tampermonkey.net/
-// @version      1.0
+// @version      1.1
 // @description  Adds a small Infuse button next to every download link on real-debrid.com, which opens the original file in Infuse
 // @match        https://real-debrid.com/*
 // @run-at       document-end
@@ -38,6 +38,7 @@
       btn.title = 'Open in Infuse';
       btn.href = 'infuse://x-callback-url/play?url=' + encodeURIComponent(a.href);
       a.after(btn);
+      a.parentElement.style.whiteSpace = 'nowrap'; // keep the buttons on the link's line
     });
   }
 
