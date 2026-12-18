@@ -4,13 +4,20 @@ Userscripts for Tampermonkey. With Tampermonkey installed, click a script's inst
 
 ## Real-Debrid Open in Infuse
 
-Adds a small orange ▶ button next to every download link on real-debrid.com (My Downloads and anywhere else the original file link appears), and in Debrid Media Manager: on every Real-Debrid row of your library (plays the biggest video file of that torrent) and next to each file's DL button when you open a title. Click it to play the original file in Infuse. On DMM it uses the Real-Debrid login DMM already keeps in your browser, through DMM's own relay as DMM does. Needs Infuse installed.
+Adds orange Infuse buttons that play the original file in Infuse:
+
+- real-debrid.com: a small ▶ next to every download link (My Downloads and anywhere else the original file link appears).
+- Debrid Media Manager library: a ▶ icon on every Real-Debrid row, beside DMM's own icons; it plays the biggest video file of that torrent.
+- DMM file list (open a title): an Infuse button next to each file's DL button.
+- DMM movie and show pages: an Infuse button after Watch on every result Real-Debrid can play, doing what Watch does with Infuse as the player.
+
+On DMM it uses the Real-Debrid login DMM already keeps in your browser, through DMM's own servers as DMM does. Needs Infuse installed.
 
 Install: [realdebrid-open-in-infuse.user.js](https://raw.githubusercontent.com/zex0s/wblockscripts/main/realdebrid-open-in-infuse.user.js)
 
 ## Real-Debrid Open in IINA
 
-Adds a small purple ▶ button next to every download link on real-debrid.com and in Debrid Media Manager (library rows and each file's DL button), after the Infuse button if you have that script too. Click it to play the original file in IINA. Needs IINA installed.
+The same buttons in purple for IINA, in the same places (real-debrid.com, DMM library rows, file lists and movie and show pages), after the Infuse ones if you have that script too. Click it to play the original file in IINA. Needs IINA installed.
 
 Install: [realdebrid-open-in-iina.user.js](https://raw.githubusercontent.com/zex0s/wblockscripts/main/realdebrid-open-in-iina.user.js)
 
