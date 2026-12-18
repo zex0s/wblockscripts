@@ -4,13 +4,13 @@ Userscripts for Tampermonkey. With Tampermonkey installed, click a script's inst
 
 ## Real-Debrid Open in Infuse
 
-Adds a small orange ▶ button next to every download link on real-debrid.com (My Downloads and anywhere else the original file link appears). Click it to play the original file in Infuse. Needs Infuse installed.
+Adds a small orange ▶ button next to every download link on real-debrid.com (My Downloads and anywhere else the original file link appears), and next to each file's DL button in Debrid Media Manager (open a title in your library to see its files). Click it to play the original file in Infuse. On DMM it uses the Real-Debrid login DMM already keeps in your browser. Needs Infuse installed.
 
 Install: [realdebrid-open-in-infuse.user.js](https://raw.githubusercontent.com/zex0s/wblockscripts/main/realdebrid-open-in-infuse.user.js)
 
 ## Real-Debrid Open in IINA
 
-Adds a small purple ▶ button next to every download link on real-debrid.com, after the Infuse button if you have that script too. Click it to play the original file in IINA. Needs IINA installed.
+Adds a small purple ▶ button next to every download link on real-debrid.com and each file's DL button in Debrid Media Manager, after the Infuse button if you have that script too. Click it to play the original file in IINA. Needs IINA installed.
 
 Install: [realdebrid-open-in-iina.user.js](https://raw.githubusercontent.com/zex0s/wblockscripts/main/realdebrid-open-in-iina.user.js)
 
