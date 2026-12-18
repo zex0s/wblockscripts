@@ -8,6 +8,12 @@ Adds a small orange ▶ button next to every download link on real-debrid.com (M
 
 Install: [realdebrid-open-in-infuse.user.js](https://raw.githubusercontent.com/zex0s/wblockscripts/main/realdebrid-open-in-infuse.user.js)
 
+## Real-Debrid Open in IINA
+
+Adds a small purple ▶ button next to every download link on real-debrid.com, after the Infuse button if you have that script too. Click it to play the original file in IINA. Needs IINA installed.
+
+Install: [realdebrid-open-in-iina.user.js](https://raw.githubusercontent.com/zex0s/wblockscripts/main/realdebrid-open-in-iina.user.js)
+
 ## YouTube Preview Volume
 
 Sets the volume of YouTube hover previews (home page, search, etc.). Default 15%; change it from the Tampermonkey menu on YouTube → **Set preview volume**.
