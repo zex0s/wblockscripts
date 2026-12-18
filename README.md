@@ -2,6 +2,12 @@
 
 Userscripts for Tampermonkey. With Tampermonkey installed, click a script's install link and then Install.
 
+## Real-Debrid Open in Infuse
+
+Adds a small orange ▶ button next to every download link on real-debrid.com (My Downloads and anywhere else the original file link appears). Click it to play the original file in Infuse. Needs Infuse installed.
+
+Install: [realdebrid-open-in-infuse.user.js](https://raw.githubusercontent.com/zex0s/wblockscripts/main/realdebrid-open-in-infuse.user.js)
+
 ## YouTube Preview Volume
 
 Sets the volume of YouTube hover previews (home page, search, etc.). Default 15%; change it from the Tampermonkey menu on YouTube → **Set preview volume**.
