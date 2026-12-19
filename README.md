@@ -49,6 +49,12 @@ Install: [x-scroll-refresh.user.js](https://raw.githubusercontent.com/zex0s/wblo
 
 Modified from [Twitter Scroll Refresh](https://github.com/Xeron2000/twitter-scroll-refresh) by Xeron (MIT).
 
+## X Hide New Posts Pill
+
+Hides the floating pill with profile pictures and "posted" that X shows over the timeline when there are new posts. To show it again, turn on **New posts pill** at the top of the list in [X settings](https://x.com/settings/account).
+
+Install: [x-hide-new-posts-pill.user.js](https://raw.githubusercontent.com/zex0s/wblockscripts/main/x-hide-new-posts-pill.user.js)
+
 ## ytpip
 
 Adds a Picture-in-Picture button to the YouTube player controls (youtube.com and youtube-nocookie.com embeds). Click it to pop the video out; click again to bring it back.
