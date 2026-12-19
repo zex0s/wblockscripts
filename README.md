@@ -55,6 +55,16 @@ Hides the floating pill with profile pictures and "posted" that X shows over the
 
 Install: [x-hide-new-posts-pill.user.js](https://raw.githubusercontent.com/zex0s/wblockscripts/main/x-hide-new-posts-pill.user.js)
 
+## Ghost Tweets
+
+Shows tweets that are no longer on X, faded and tagged "Deleted", in their original place on a profile. They come from the [Wayback Machine](https://web.archive.org), so only tweets that were archived before they disappeared can be shown, with the counts, picture and a few replies saved at the time. It looks as far back as you have scrolled; to jump to a date, search X for something like `from:username since:2026-10-31 until:2026-11-02`.
+
+Two switches at the top of the list in [X settings](https://x.com/settings/account), both on by default: **Search for deleted tweets automatically** and **Show deleted tweets automatically**. With either off, use the button under the profile name or above the search results.
+
+While automatic searching is on, the username of each profile you open is sent to archive.org. "Deleted" means X no longer returns the tweet, which can have other causes.
+
+Install: [ghost-tweets.user.js](https://raw.githubusercontent.com/zex0s/wblockscripts/main/ghost-tweets.user.js)
+
 ## ytpip
 
 Adds a Picture-in-Picture button to the YouTube player controls (youtube.com and youtube-nocookie.com embeds). Click it to pop the video out; click again to bring it back.
