@@ -9,7 +9,7 @@ Adds orange Infuse buttons that play the original file in Infuse:
 - real-debrid.com: a small ▶ next to every download link (My Downloads and anywhere else the original file link appears).
 - Debrid Media Manager library: a ▶ icon on every Real-Debrid row, beside DMM's own icons; it plays the biggest video file of that torrent.
 - DMM file list (open a title): an Infuse button next to each file's DL button.
-- DMM movie and show pages: an Infuse button after Watch on every result Real-Debrid can play, doing what Watch does with Infuse as the player.
+- DMM movie and show pages: an Infuse button after Watch on every result Real-Debrid can play, doing what Watch does with Infuse as the player. Click a result's folder to get the button on each file or episode.
 
 On DMM it uses the Real-Debrid login DMM already keeps in your browser, through DMM's own servers as DMM does. Needs Infuse installed.
 

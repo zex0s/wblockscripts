@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Real-Debrid Open in Infuse
 // @namespace    http://tampermonkey.net/
-// @version      1.4
+// @version      1.5
 // @description  Adds Infuse buttons to real-debrid.com download links and to Debrid Media Manager (library rows, file lists, movie and show pages), which open the original file in Infuse
 // @match        https://real-debrid.com/*
 // @match        https://debridmediamanager.com/*
@@ -117,8 +117,9 @@
   }
 
   // Same request as DMM's own Watch button, with this player instead of the one picked in DMM settings
-  async function watchIntent(result) {
-    const big = result.files.filter((f) => VIDEO.test(f.filename)).sort((a, b) => b.filesize - a.filesize)[0];
+  // (the given file, or the biggest video of the torrent)
+  async function watchIntent(result, file) {
+    const big = file || result.files.filter((f) => VIDEO.test(f.filename)).sort((a, b) => b.filesize - a.filesize)[0];
     const r = await fetch('/api/watch/resolve/' + DMM_PLAYER, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -137,7 +138,7 @@
       busy();
       try { location.href = await getPlayerLink(); }
       catch (err) { alert('Open in ' + NAME + ': ' + err.message); }
-      finally { btn.innerHTML = html; }
+      finally { btn.innerHTML = html; btn.style.opacity = ''; }
     });
   }
 
@@ -200,7 +201,20 @@
       const result = resultFor(watch);
       if (result) after(watch).after(textButton(watch, () => watchIntent(result)));
     });
+    // Folder popup of such a result: its Real-Debrid rows have a file id but no link, and do not name the torrent
+    document.querySelectorAll('button[data-watch-file-id]:not([data-watch-link])').forEach((watch) => {
+      if (watch.dataset[KEY]) return;
+      const result = opened; // the popup's own torrent, even if another is opened later
+      const file = result && result.files.find((f) => f.filename === watch.dataset.watchFileName);
+      if (!file) return;
+      watch.dataset[KEY] = '1';
+      after(watch).after(textButton(watch, () => watchIntent(result, file)));
+    });
   }
+
+  // The result last clicked on a movie or show page, which is the one its folder popup belongs to
+  let opened = null;
+  if (onDmm) document.addEventListener('click', (e) => { opened = resultFor(e.target) || opened; }, true);
 
   addButtons();
   // ponytail: rescans the whole page on any change; fine for these lists
