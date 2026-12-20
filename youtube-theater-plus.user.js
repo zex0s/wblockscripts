@@ -21,7 +21,7 @@
 // @description:es     Mejora YouTube Theater con funciones como el modo de pantalla completa, apertura automática y más, incluyendo soporte para la nueva interfaz
 // @description:de     Erweitert YouTube Theater mit Funktionen wie Vollseiten-Theater, automatischem Öffnen und weiteren, einschließlich Unterstützung für die neue Benutzeroberfläche
 // @description:ru     Расширяет YouTube Theater функциями, такими как полноэкранный режим, автоматическое открытие и другими, включая поддержку нового интерфейса
-// @version            2.7.13
+// @version            2.7.14
 // @run-at             document-body
 // @inject-into        content
 // @match              https://www.youtube.com/*
@@ -449,7 +449,11 @@
             cursor: default;
             opacity: 0.9;
             transition: opacity 0.25s cubic-bezier(0, 0, 0.2, 1);
-            --edu-pad: calc((var(--yt-delhi-pill-height, 48px) - 8px - 1.65em) / 2);
+            /* Drawn height: capitals' top (--edu-cap) to the arrow's tip. */
+            --edu-pad: calc(
+                (var(--yt-delhi-pill-height, 48px) - 8px
+                    - (1.4em + var(--edu-gap, 0.38em) - var(--edu-cap, 0.13em))) / 2
+            );
         }
 
         html[theater] #movie_player .ytp-chrome-controls .ytp-fullerscreen-edu-button-subtle.ytp-button {
@@ -467,7 +471,7 @@
             /* The same space above the text as below the arrow. */
             left: -10px;
             right: -10px;
-            top: calc(0.13em - var(--edu-pad));
+            top: calc(var(--edu-cap, 0.13em) - var(--edu-pad));
             bottom: calc(-1 * var(--edu-pad));
             border-radius: 28px;
             background-color: transparent;
@@ -501,7 +505,9 @@
             flex: none;
             width: 0.648em;
             height: 0.4em;
-            margin: 0.38em 0 0;
+            /* The script sets --edu-gap from the font's baseline so the arrow sits
+               0.535em under it in every browser; 0.38em is that for Roboto. */
+            margin: var(--edu-gap, 0.38em) 0 0;
         }
 
         html[theater] #movie_player .ytp-fullerscreen-edu-button-subtle .ytp-fullerscreen-edu-chevron {
@@ -778,17 +784,34 @@
             else button.removeAttribute(name);
         }
 
-        // Centre what is drawn (capitals' top to arrow tip) on the control row's centre,
-        // the play button's, which sits midway between the timeline and the bottom of
-        // the bar. Measure both and move the button by the difference, twice so it
-        // settles at once, whatever element the browser positions it against.
-        const row = document.querySelector("#movie_player .ytp-play-button");
+        // Where the font puts its baseline and capitals inside the text's 1em line
+        // box differs between browsers, so read it from the font itself.
         const text = button.querySelector(".ytp-fullerscreen-edu-text");
         const arrow = button.querySelector(".ytp-fullerscreen-edu-chevron svg");
+        const ts = getComputedStyle(text);
+        const fs = parseFloat(ts.fontSize);
+        const ctx = (edu.ctx ||= document.createElement("canvas").getContext("2d"));
+        ctx.font = `${ts.fontWeight} ${ts.fontSize} ${ts.fontFamily}`;
+        const m = ctx.measureText("Scroll for details");
+        const baseline =
+            (fs - (m.fontBoundingBoxAscent + m.fontBoundingBoxDescent)) / 2 + m.fontBoundingBoxAscent;
+        const capOffset = baseline - m.actualBoundingBoxAscent;
+        if (baseline > 0) {
+            button.style.setProperty("--edu-gap", baseline + 0.535 * fs - fs + "px");
+            button.style.setProperty("--edu-cap", capOffset + "px");
+        }
+
+        // Centre what is drawn (capitals' top to arrow tip) on the play icon's
+        // centre, which sits midway between the timeline and the bottom of the bar.
+        // Measure both and move the button by the difference, twice so it settles at
+        // once, whatever element the browser positions it against.
+        const row =
+            document.querySelector("#movie_player .ytp-play-button svg path") ||
+            document.querySelector("#movie_player .ytp-play-button");
         for (let i = 0; i < 2 && row && arrow && button.offsetParent; i++) {
             const r = row.getBoundingClientRect();
             const a = arrow.getBoundingClientRect();
-            const capTop = text.getBoundingClientRect().top + 0.13 * parseFloat(getComputedStyle(text).fontSize);
+            const capTop = text.getBoundingClientRect().top + (baseline > 0 ? capOffset : 0.13 * fs);
             const drawn = ((subtle ? a.top : capTop) + a.bottom) / 2;
             const current = parseFloat(button.style.getPropertyValue("--edu-top")) || 0;
             const top = Math.round(current + (r.top + r.bottom) / 2 - drawn);
