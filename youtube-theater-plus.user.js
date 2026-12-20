@@ -21,7 +21,7 @@
 // @description:es     Mejora YouTube Theater con funciones como el modo de pantalla completa, apertura automática y más, incluyendo soporte para la nueva interfaz
 // @description:de     Erweitert YouTube Theater mit Funktionen wie Vollseiten-Theater, automatischem Öffnen und weiteren, einschließlich Unterstützung für die neue Benutzeroberfläche
 // @description:ru     Расширяет YouTube Theater функциями, такими как полноэкранный режим, автоматическое открытие и другими, включая поддержку нового интерфейса
-// @version            2.7.11
+// @version            2.7.12
 // @run-at             document-body
 // @inject-into        content
 // @match              https://www.youtube.com/*
@@ -433,8 +433,8 @@
             left: 50%;
             /* What is drawn runs from the capitals' top (0.13em, Roboto at
                line-height 1) to the arrow's tip (1.78em). The script sets --edu-top
-               so its centre (0.955em down; 0.2em when subtle) lands on the midpoint
-               between the timeline and the bottom of the page, in whole pixels. */
+               so its centre lands on the control row's centre (the play button's),
+               in whole pixels. */
             top: var(--edu-top, 0px);
             width: auto;
             height: auto;
@@ -778,21 +778,20 @@
             else button.removeAttribute(name);
         }
 
-        // Centre what is drawn on the midpoint between the timeline and the bottom of
-        // the page: measure where it is now and move it by the difference, so it does
-        // not matter which element the browser positions it against.
-        const line = document.querySelector("#movie_player .ytp-progress-list");
-        const player = document.querySelector("#movie_player");
-        // Twice, so it settles at once; Safari can report a not-yet-placed top oddly.
-        for (let i = 0; i < 2 && line && player && button.offsetParent; i++) {
-            const style = getComputedStyle(button);
-            const bottom = Math.min(player.getBoundingClientRect().bottom, window.innerHeight);
-            const middle = (line.getBoundingClientRect().bottom + bottom) / 2;
-            const drawn =
-                button.getBoundingClientRect().top +
-                (subtle ? 0.2 : 0.955) * parseFloat(style.fontSize);
+        // Centre what is drawn (capitals' top to arrow tip) on the control row's centre,
+        // the play button's, which sits midway between the timeline and the bottom of
+        // the bar. Measure both and move the button by the difference, twice so it
+        // settles at once, whatever element the browser positions it against.
+        const row = document.querySelector("#movie_player .ytp-play-button");
+        const text = button.querySelector(".ytp-fullerscreen-edu-text");
+        const arrow = button.querySelector(".ytp-fullerscreen-edu-chevron svg");
+        for (let i = 0; i < 2 && row && arrow && button.offsetParent; i++) {
+            const r = row.getBoundingClientRect();
+            const a = arrow.getBoundingClientRect();
+            const capTop = text.getBoundingClientRect().top + 0.13 * parseFloat(getComputedStyle(text).fontSize);
+            const drawn = ((subtle ? a.top : capTop) + a.bottom) / 2;
             const current = parseFloat(button.style.getPropertyValue("--edu-top")) || 0;
-            const top = Math.round(current + middle - drawn);
+            const top = Math.round(current + (r.top + r.bottom) / 2 - drawn);
             button.style.setProperty("--edu-top", top + "px");
         }
 
