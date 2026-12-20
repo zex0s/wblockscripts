@@ -21,7 +21,7 @@
 // @description:es     Mejora YouTube Theater con funciones como el modo de pantalla completa, apertura automática y más, incluyendo soporte para la nueva interfaz
 // @description:de     Erweitert YouTube Theater mit Funktionen wie Vollseiten-Theater, automatischem Öffnen und weiteren, einschließlich Unterstützung für die neue Benutzeroberfläche
 // @description:ru     Расширяет YouTube Theater функциями, такими как полноэкранный режим, автоматическое открытие и другими, включая поддержку нового интерфейса
-// @version            2.7.9
+// @version            2.7.10
 // @run-at             document-body
 // @inject-into        content
 // @match              https://www.youtube.com/*
@@ -770,6 +770,14 @@
         const time = document.querySelector("#movie_player .ytp-time-current");
         if (time) button.style.setProperty("--edu-font", getComputedStyle(time).fontSize);
 
+        // Name it only when the text is hidden (subtle), as the original did.
+        const subtle = edu.clicks >= 2 || edu.shown >= 10;
+        button.classList.toggle("ytp-fullerscreen-edu-button-subtle", subtle);
+        for (const name of ["title", "aria-label"]) {
+            if (subtle) button.setAttribute(name, "Scroll for details");
+            else button.removeAttribute(name);
+        }
+
         // Centre what is drawn on the midpoint between the timeline and the bottom of
         // the page: measure where it is now and move it by the difference, so it does
         // not matter which element the browser positions it against.
@@ -784,14 +792,6 @@
                 (subtle ? 0.2 : 0.955) * parseFloat(style.fontSize);
             const top = Math.round(parseFloat(style.top) + middle - drawn);
             button.style.setProperty("--edu-top", top + "px");
-        }
-
-        // Name it only when the text is hidden (subtle), as the original did.
-        const subtle = edu.clicks >= 2 || edu.shown >= 10;
-        button.classList.toggle("ytp-fullerscreen-edu-button-subtle", subtle);
-        for (const name of ["title", "aria-label"]) {
-            if (subtle) button.setAttribute(name, "Scroll for details");
-            else button.removeAttribute(name);
         }
 
         const hidden = !fullpage || window.scrollY > 0;
