@@ -98,3 +98,11 @@ Skips sponsors and other segments using [SponsorBlock](https://sponsor.ajay.app)
 Install: [youtube-sponsorblock.user.js](https://raw.githubusercontent.com/zex0s/wblockscripts/main/youtube-sponsorblock.user.js)
 
 Segment data from SponsorBlock (CC BY-NC-SA 4.0). Only a 4-character hash prefix of the video ID is sent, not the ID itself.
+
+## YouTube Theater Plus
+
+Enhances YouTube's theater mode: Fullpage Theater, an in-player title, Auto Open Theater, hiding the scrollbar and cards, closing theater with Esc, and showing the header when the mouse is near the top. Press **v** on YouTube to open its options. In theater mode the title shows once, in the bold in-player style.
+
+Install: [youtube-theater-plus.user.js](https://raw.githubusercontent.com/zex0s/wblockscripts/main/youtube-theater-plus.user.js)
+
+Based on [YouTube Theater Plus](https://greasyfork.org/en/scripts/480701-youtube-theater-plus) by Fznhq (GPLv3).
