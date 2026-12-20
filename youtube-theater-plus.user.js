@@ -21,7 +21,7 @@
 // @description:es     Mejora YouTube Theater con funciones como el modo de pantalla completa, apertura automática y más, incluyendo soporte para la nueva interfaz
 // @description:de     Erweitert YouTube Theater mit Funktionen wie Vollseiten-Theater, automatischem Öffnen und weiteren, einschließlich Unterstützung für die neue Benutzeroberfläche
 // @description:ru     Расширяет YouTube Theater функциями, такими как полноэкранный режим, автоматическое открытие и другими, включая поддержку нового интерфейса
-// @version            2.7.6
+// @version            2.7.7
 // @run-at             document-body
 // @inject-into        content
 // @match              https://www.youtube.com/*
@@ -412,36 +412,37 @@
             filter: none !important;
         }
 
-        /* "Scroll for details", laid out as in YouTube's 2021 player: in its 54px bar
-           the 18.53px text was centred 35% down and the 24px arrow 72% down (40%
-           when subtle), at .9 opacity and 1 on hover. Today's bar has a different
-           line-height, sizes every control svg to 48px and lets .ytp-left-controls
-           (z-index 59) cover the middle, so everything is pinned here from
-           --edu-bar, the visible bar height the script sets. On hover it also gets
-           the pill today's text buttons (chapter title) show. */
+        /* "Scroll for details", as in YouTube's 2021 player: text in the bar's font
+           size (the time display's), a 24/18.53em arrow whose centre sat 1.08em
+           below the text's, .9 opacity and 1 on hover. Today's bar sizes every
+           control svg to 48px and lets .ytp-left-controls (z-index 59) cover the
+           middle, so the layout is pinned here: text and arrow stacked and centred
+           in the bar like the other controls, sized only from --edu-font (the time
+           display's size, set by the script), so page zoom keeps the proportions.
+           On hover it also gets the pill today's text buttons (chapter title) show. */
         #movie_player .ytp-fullerscreen-edu-button {
             display: none;
         }
 
         html[theater] #movie_player .ytp-chrome-controls .ytp-fullerscreen-edu-button.ytp-button {
-            display: block;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
             position: absolute;
             z-index: 60;
             left: 50%;
-            top: 0;
+            top: 50%;
             width: auto;
-            height: var(--edu-bar, 54px);
+            height: auto;
             margin: 0;
             padding: 0 2px;
-            box-sizing: content-box;
-            transform: translateX(-50%);
-            text-align: center;
+            transform: translate(-50%, -50%);
+            font-size: var(--edu-font, 14px);
             line-height: 1;
             overflow: visible;
             cursor: default;
             opacity: 0.9;
             transition: opacity 0.25s cubic-bezier(0, 0, 0.2, 1);
-            --edu-font: calc(var(--edu-bar, 54px) * 0.3431);
         }
 
         html[theater] #movie_player .ytp-chrome-controls .ytp-fullerscreen-edu-button.ytp-button:hover {
@@ -452,7 +453,11 @@
         html[theater] #movie_player .ytp-chrome-controls .ytp-fullerscreen-edu-button.ytp-button::after {
             content: "";
             position: absolute;
-            inset: 4px -10px;
+            left: -10px;
+            right: -10px;
+            top: 50%;
+            height: max(100%, calc(var(--yt-delhi-pill-height, 48px) - 8px));
+            transform: translateY(-50%);
             border-radius: 28px;
             background-color: transparent;
             pointer-events: none;
@@ -471,28 +476,24 @@
             display: block;
             height: auto;
             margin: 0;
-            padding-top: calc(var(--edu-bar, 54px) * 0.35 - var(--edu-font, 18.53px) * 0.5);
-            font-size: var(--edu-font, 18.53px);
+            padding: 0;
+            font-size: 1em;
             font-weight: 400;
             line-height: 1;
             white-space: nowrap;
         }
 
+        /* 1.295em box (24px at 18.53px); -0.07em puts its centre 1.08em below the text's. */
         html[theater] #movie_player .ytp-fullerscreen-edu-button .ytp-fullerscreen-edu-chevron {
-            position: absolute;
-            left: 50%;
-            top: calc(var(--edu-bar, 54px) * 0.72);
-            width: calc(var(--edu-font, 18.53px) * 1.295);
-            height: calc(var(--edu-font, 18.53px) * 1.295);
-            transform: translate(-50%, -50%);
-        }
-
-        html[theater] #movie_player .ytp-fullerscreen-edu-button-subtle {
-            width: calc(var(--edu-font, 18.53px) * 1.295);
+            display: block;
+            flex: none;
+            width: 1.295em;
+            height: 1.295em;
+            margin: -0.07em 0 0;
         }
 
         html[theater] #movie_player .ytp-fullerscreen-edu-button-subtle .ytp-fullerscreen-edu-chevron {
-            top: calc(var(--edu-bar, 54px) * 0.4);
+            margin: 0;
         }
 
         html[theater] #movie_player .ytp-fullerscreen-edu-chevron svg {
@@ -749,18 +750,17 @@
         const button = edu.button;
         if (!button) return;
 
-        // Visible bar height (the bar can run past the bottom of the player), for the CSS.
-        const bar = button.parentElement?.getBoundingClientRect();
-        const player = document.querySelector("#movie_player")?.getBoundingClientRect();
-        if (bar && player && bar.height) {
-            const visible = Math.min(bar.bottom, player.bottom) - bar.top;
-            if (visible > 0) button.style.setProperty("--edu-bar", visible + "px");
-        }
+        // The text used the bar's font size, which the time display shows.
+        const time = document.querySelector("#movie_player .ytp-time-current");
+        if (time) button.style.setProperty("--edu-font", getComputedStyle(time).fontSize);
 
+        // Name it only when the text is hidden (subtle), as the original did.
         const subtle = edu.clicks >= 2 || edu.shown >= 10;
         button.classList.toggle("ytp-fullerscreen-edu-button-subtle", subtle);
-        if (subtle) button.setAttribute("title", "Scroll for details");
-        else button.removeAttribute("title");
+        for (const name of ["title", "aria-label"]) {
+            if (subtle) button.setAttribute(name, "Scroll for details");
+            else button.removeAttribute(name);
+        }
 
         const hidden = !fullpage || window.scrollY > 0;
         button.setAttribute("aria-hidden", String(hidden));
@@ -787,7 +787,11 @@
             button.className = "ytp-fullerscreen-edu-button ytp-button";
             button.setAttribute("role", "button");
             button.setAttribute("data-priority", "2");
-            button.setAttribute("aria-label", "Scroll for details");
+            // YouTube's tooltip code would pick the label up and draw it in the
+            // corner; keep pointer-over events to ourselves.
+            for (const type of ["mouseover", "mouseout", "pointerover", "pointerout"]) {
+                button.addEventListener(type, (ev) => ev.stopPropagation());
+            }
             button.addEventListener("keydown", (ev) => {
                 if (ev.key === "Enter" || ev.key === " ") {
                     ev.preventDefault();
