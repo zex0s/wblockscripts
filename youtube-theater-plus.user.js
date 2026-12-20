@@ -21,7 +21,7 @@
 // @description:es     Mejora YouTube Theater con funciones como el modo de pantalla completa, apertura automática y más, incluyendo soporte para la nueva interfaz
 // @description:de     Erweitert YouTube Theater mit Funktionen wie Vollseiten-Theater, automatischem Öffnen und weiteren, einschließlich Unterstützung für die neue Benutzeroberfläche
 // @description:ru     Расширяет YouTube Theater функциями, такими как полноэкранный режим, автоматическое открытие и другими, включая поддержку нового интерфейса
-// @version            2.7.12
+// @version            2.7.13
 // @run-at             document-body
 // @inject-into        content
 // @match              https://www.youtube.com/*
@@ -861,6 +861,20 @@
             if (!edu.button) {
                 window.addEventListener("scroll", updateEduButton, { passive: true });
                 window.addEventListener("resize", updateEduButton, { passive: true });
+                // YouTube lays its controls out again some time after theater mode
+                // or a resize; measure again then, and whenever the mouse brings the
+                // controls up, at most once a frame.
+                let queued = false;
+                const queue = () => {
+                    if (queued) return;
+                    queued = true;
+                    requestAnimationFrame(() => {
+                        queued = false;
+                        updateEduButton();
+                    });
+                };
+                document.addEventListener("mousemove", queue, { passive: true });
+                new ResizeObserver(queue).observe(controls);
             }
             edu.button = button;
             controls.append(button);
