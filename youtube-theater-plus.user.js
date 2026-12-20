@@ -21,7 +21,7 @@
 // @description:es     Mejora YouTube Theater con funciones como el modo de pantalla completa, apertura automática y más, incluyendo soporte para la nueva interfaz
 // @description:de     Erweitert YouTube Theater mit Funktionen wie Vollseiten-Theater, automatischem Öffnen und weiteren, einschließlich Unterstützung für die neue Benutzeroberfläche
 // @description:ru     Расширяет YouTube Theater функциями, такими как полноэкранный режим, автоматическое открытие и другими, включая поддержку нового интерфейса
-// @version            2.7.5
+// @version            2.7.6
 // @run-at             document-body
 // @inject-into        content
 // @match              https://www.youtube.com/*
@@ -413,12 +413,12 @@
         }
 
         /* "Scroll for details", laid out as in YouTube's 2021 player: in its 54px bar
-           the text (same size as the time display) was centred 35% down, the 24px
-           arrow 72% down (40% when subtle), at .9 opacity and 1 on hover. Today's
-           bar has a different line-height, sizes every control svg to 48px and lets
-           .ytp-left-controls (z-index 59) cover the middle, so everything is pinned
-           here from --edu-bar (visible bar height) and --edu-font (time display
-           size), both set by the script. */
+           the 18.53px text was centred 35% down and the 24px arrow 72% down (40%
+           when subtle), at .9 opacity and 1 on hover. Today's bar has a different
+           line-height, sizes every control svg to 48px and lets .ytp-left-controls
+           (z-index 59) cover the middle, so everything is pinned here from
+           --edu-bar, the visible bar height the script sets. On hover it also gets
+           the pill today's text buttons (chapter title) show. */
         #movie_player .ytp-fullerscreen-edu-button {
             display: none;
         }
@@ -441,11 +441,30 @@
             cursor: default;
             opacity: 0.9;
             transition: opacity 0.25s cubic-bezier(0, 0, 0.2, 1);
+            --edu-font: calc(var(--edu-bar, 54px) * 0.3431);
         }
 
         html[theater] #movie_player .ytp-chrome-controls .ytp-fullerscreen-edu-button.ytp-button:hover {
             opacity: 1;
             transition: opacity 0.1s cubic-bezier(0, 0, 0.2, 1);
+        }
+
+        html[theater] #movie_player .ytp-chrome-controls .ytp-fullerscreen-edu-button.ytp-button::after {
+            content: "";
+            position: absolute;
+            inset: 4px -10px;
+            border-radius: 28px;
+            background-color: transparent;
+            pointer-events: none;
+            transition: background-color 0.2s cubic-bezier(0.05, 0, 0, 1);
+        }
+
+        html[theater] #movie_player .ytp-chrome-controls .ytp-fullerscreen-edu-button.ytp-button:hover::after {
+            background-color: var(--yt-sys-color-baseline--overlay-button-secondary, rgba(255, 255, 255, 0.1));
+        }
+
+        html[theater] #movie_player .ytp-chrome-controls .ytp-fullerscreen-edu-button.ytp-button:active::after {
+            background-color: var(--yt-sys-color-baseline--overlay-tonal-hover, rgba(255, 255, 255, 0.2));
         }
 
         html[theater] #movie_player .ytp-fullerscreen-edu-button .ytp-fullerscreen-edu-text {
@@ -730,16 +749,13 @@
         const button = edu.button;
         if (!button) return;
 
-        // Visible bar height (the bar can run past the bottom of the player) and the
-        // time display's font size, for the CSS.
+        // Visible bar height (the bar can run past the bottom of the player), for the CSS.
         const bar = button.parentElement?.getBoundingClientRect();
         const player = document.querySelector("#movie_player")?.getBoundingClientRect();
-        const time = document.querySelector("#movie_player .ytp-time-current");
         if (bar && player && bar.height) {
             const visible = Math.min(bar.bottom, player.bottom) - bar.top;
             if (visible > 0) button.style.setProperty("--edu-bar", visible + "px");
         }
-        if (time) button.style.setProperty("--edu-font", getComputedStyle(time).fontSize);
 
         const subtle = edu.clicks >= 2 || edu.shown >= 10;
         button.classList.toggle("ytp-fullerscreen-edu-button-subtle", subtle);
