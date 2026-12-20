@@ -212,7 +212,6 @@
     const customClasses = {
         "ytc-popup-container": "p" + uniqueChar,
         "ytc-menu": "m" + uniqueChar,
-        "ytc-scroll-hint": "s" + uniqueChar,
     };
 
     /**
@@ -406,41 +405,6 @@
             display: flex !important;
         }
 
-        html[theater] .ytc-scroll-hint,
-        .ytp-fullscreen .ytc-scroll-hint {
-            display: flex;
-        }
-
-        .ytc-scroll-hint {
-            display: none;
-            position: absolute;
-            left: 50%;
-            bottom: 6px;
-            transform: translateX(-50%);
-            z-index: 60;
-            width: 40px;
-            height: 22px;
-            padding: 0;
-            border: 0;
-            border-radius: 11px;
-            background: rgba(0, 0, 0, 0.45);
-            color: #fff;
-            opacity: 0.6;
-            cursor: pointer;
-            align-items: center;
-            justify-content: center;
-        }
-
-        .ytc-scroll-hint:hover {
-            opacity: 1;
-        }
-
-        .ytc-scroll-hint svg {
-            width: 18px;
-            height: 18px;
-            fill: currentColor;
-        }
-
         .ytc-popup-container {
             position: fixed;
             inset: 0;
@@ -510,7 +474,6 @@
     const element = {
         watch: $("ytd-watch-flexy, ytd-watch-grid"), // ytd-watch-grid === trash
         search: $("form[action*=result] input"),
-        player: $("#movie_player"),
     };
 
     const keyToggleTheater = new KeyboardEvent("keydown", {
@@ -636,32 +599,6 @@
         }
     }
 
-    /**
-     * Small chevron at the bottom middle of the player (shown in fullpage theater)
-     * that scrolls the page down a little.
-     */
-    function addScrollHint() {
-        const player = element.player();
-        if (!player || player.querySelector(".ytc-scroll-hint")) return;
-
-        const hint = createDiv(" ytc-scroll-hint");
-        const path = createNS("path", {
-            d: "M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z",
-        });
-        hint.append(createNS("svg", { viewBox: "0 0 24 24" }, [path]));
-        hint.title = "Scroll down";
-
-        // Keep the player's own click/mousedown handlers (play/pause) from firing.
-        for (const type of ["mousedown", "pointerdown", "click"]) {
-            hint.addEventListener(type, (ev) => {
-                ev.stopPropagation();
-                if (type === "click") window.scrollBy({ top: 240, behavior: "smooth" });
-            });
-        }
-
-        player.append(hint);
-    }
-
     function registerEventListener() {
         window.addEventListener("mousemove", mouseNearToggle);
         window.addEventListener("keydown", onEscapePress, true);
@@ -771,7 +708,6 @@
             );
             watch.setAttribute(attrName, "");
             registerEventListener();
-            addScrollHint();
         }
     });
 })();
