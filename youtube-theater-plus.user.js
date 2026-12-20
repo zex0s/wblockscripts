@@ -21,7 +21,7 @@
 // @description:es     Mejora YouTube Theater con funciones como el modo de pantalla completa, apertura automática y más, incluyendo soporte para la nueva interfaz
 // @description:de     Erweitert YouTube Theater mit Funktionen wie Vollseiten-Theater, automatischem Öffnen und weiteren, einschließlich Unterstützung für die neue Benutzeroberfläche
 // @description:ru     Расширяет YouTube Theater функциями, такими как полноэкранный режим, автоматическое открытие и другими, включая поддержку нового интерфейса
-// @version            2.6.0
+// @version            2.6.1
 // @run-at             document-body
 // @inject-into        content
 // @match              https://www.youtube.com/*
@@ -403,6 +403,13 @@
         html[show-title] #movie_player:not(.ytp-fullscreen-metadata-top) .ytp-gradient-top,
         html[show-title] #movie_player .ytp-fullscreen-metadata {
             display: flex !important;
+        }
+
+        /* YouTube's "More videos" arrow points at a filter with no id, so Safari
+           (and Firefox) skip drawing it, leaving an empty circle. Drop the broken
+           filter; YouTube's own CSS still adds a drop shadow to the icon. */
+        .ytp-fullscreen-grid svg [filter] {
+            filter: none !important;
         }
 
         .ytc-popup-container {
