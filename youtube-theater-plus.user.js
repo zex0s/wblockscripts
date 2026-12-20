@@ -21,7 +21,7 @@
 // @description:es     Mejora YouTube Theater con funciones como el modo de pantalla completa, apertura automática y más, incluyendo soporte para la nueva interfaz
 // @description:de     Erweitert YouTube Theater mit Funktionen wie Vollseiten-Theater, automatischem Öffnen und weiteren, einschließlich Unterstützung für die neue Benutzeroberfläche
 // @description:ru     Расширяет YouTube Theater функциями, такими как полноэкранный режим, автоматическое открытие и другими, включая поддержку нового интерфейса
-// @version            2.7.2
+// @version            2.7.3
 // @run-at             document-body
 // @inject-into        content
 // @match              https://www.youtube.com/*
@@ -412,25 +412,65 @@
             filter: none !important;
         }
 
-        /* "Scroll for details": YouTube still ships the .ytp-fullerscreen-edu-* styles for
-           text and chevron, but only positions the button in fullscreen (big mode). */
+        /* "Scroll for details", laid out as in YouTube's 2021 player (fullscreen bar,
+           54px tall with a 54px line-height): text centred 35% down the bar, arrow
+           72% down (40% when subtle), button at .9 opacity. Positions are pinned
+           explicitly: today's bar no longer has line-height equal to its height,
+           and YouTube now sizes every control svg to 48px, which pushed the arrow
+           right and down (most visibly in Safari). */
         #movie_player .ytp-fullerscreen-edu-button {
             display: none;
         }
 
         html[theater] #movie_player .ytp-chrome-controls .ytp-fullerscreen-edu-button.ytp-button {
             display: block;
-            width: auto;
             position: absolute;
             left: 50%;
+            top: 0;
+            width: auto;
+            height: 100%;
+            margin: 0;
+            padding: 0 2px;
             transform: translateX(-50%);
             text-align: center;
+            line-height: normal;
+            overflow: visible;
+            opacity: 0.9;
             transition: opacity 0.25s cubic-bezier(0, 0, 0.2, 1);
         }
 
+        html[theater] #movie_player .ytp-fullerscreen-edu-button .ytp-fullerscreen-edu-text {
+            position: relative;
+            top: 35%;
+            height: auto;
+            margin: 0;
+            transform: translateY(-50%);
+            white-space: nowrap;
+        }
+
+        html[theater] #movie_player .ytp-fullerscreen-edu-button .ytp-fullerscreen-edu-chevron {
+            position: absolute;
+            left: 50%;
+            top: 72%;
+            width: 24px;
+            height: 24px;
+            transform: translate(-50%, -50%);
+        }
+
+        html[theater] #movie_player .ytp-fullerscreen-edu-button-subtle {
+            width: 24px;
+        }
+
         html[theater] #movie_player .ytp-fullerscreen-edu-button-subtle .ytp-fullerscreen-edu-chevron {
-            height: 100%;
-            vertical-align: top;
+            top: 40%;
+        }
+
+        html[theater] #movie_player .ytp-fullerscreen-edu-chevron svg {
+            display: block;
+            width: 24px !important;
+            height: 24px !important;
+            margin: 0 !important;
+            padding: 0 !important;
         }
 
         html[theater] #movie_player .ytp-chrome-controls .ytp-fullerscreen-edu-button.ytp-button[aria-hidden="true"] {
@@ -678,6 +718,10 @@
     function updateEduButton() {
         const button = edu.button;
         if (!button) return;
+
+        // The text used the control bar's font size, the same as the time display.
+        const time = document.querySelector("#movie_player .ytp-time-current");
+        if (time) button.style.fontSize = getComputedStyle(time).fontSize;
 
         const subtle = edu.clicks >= 2 || edu.shown >= 10;
         button.classList.toggle("ytp-fullerscreen-edu-button-subtle", subtle);
