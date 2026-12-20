@@ -21,7 +21,7 @@
 // @description:es     Mejora YouTube Theater con funciones como el modo de pantalla completa, apertura automática y más, incluyendo soporte para la nueva interfaz
 // @description:de     Erweitert YouTube Theater mit Funktionen wie Vollseiten-Theater, automatischem Öffnen und weiteren, einschließlich Unterstützung für die neue Benutzeroberfläche
 // @description:ru     Расширяет YouTube Theater функциями, такими как полноэкранный режим, автоматическое открытие и другими, включая поддержку нового интерфейса
-// @version            2.7.1
+// @version            2.7.2
 // @run-at             document-body
 // @inject-into        content
 // @match              https://www.youtube.com/*
@@ -426,6 +426,11 @@
             transform: translateX(-50%);
             text-align: center;
             transition: opacity 0.25s cubic-bezier(0, 0, 0.2, 1);
+        }
+
+        html[theater] #movie_player .ytp-fullerscreen-edu-button-subtle .ytp-fullerscreen-edu-chevron {
+            height: 100%;
+            vertical-align: top;
         }
 
         html[theater] #movie_player .ytp-chrome-controls .ytp-fullerscreen-edu-button.ytp-button[aria-hidden="true"] {
