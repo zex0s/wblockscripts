@@ -21,7 +21,7 @@
 // @description:es     Mejora YouTube Theater con funciones como el modo de pantalla completa, apertura automática y más, incluyendo soporte para la nueva interfaz
 // @description:de     Erweitert YouTube Theater mit Funktionen wie Vollseiten-Theater, automatischem Öffnen und weiteren, einschließlich Unterstützung für die neue Benutzeroberfläche
 // @description:ru     Расширяет YouTube Theater функциями, такими как полноэкранный режим, автоматическое открытие и другими, включая поддержку нового интерфейса
-// @version            2.7.14
+// @version            2.7.15
 // @run-at             document-body
 // @inject-into        content
 // @match              https://www.youtube.com/*
@@ -808,7 +808,9 @@
         const row =
             document.querySelector("#movie_player .ytp-play-button svg path") ||
             document.querySelector("#movie_player .ytp-play-button");
-        for (let i = 0; i < 2 && row && arrow && button.offsetParent; i++) {
+        // getClientRects, not offsetParent: Safari reports offsetParent as null for
+        // the button (as wBlock runs the script), which skipped this entirely.
+        for (let i = 0; i < 2 && row && arrow && button.getClientRects().length; i++) {
             const r = row.getBoundingClientRect();
             const a = arrow.getBoundingClientRect();
             const capTop = text.getBoundingClientRect().top + (baseline > 0 ? capOffset : 0.13 * fs);
