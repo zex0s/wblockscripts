@@ -101,7 +101,7 @@ Segment data from SponsorBlock (CC BY-NC-SA 4.0). Only a 4-character hash prefix
 
 ## YouTube Theater Plus
 
-Enhances YouTube's theater mode: Fullpage Theater, an in-player title, Auto Open Theater, hiding the scrollbar and cards, closing theater with Esc, and showing the header when the mouse is near the top. Press **v** on YouTube to open its options. In theater mode the title shows once, in the bold in-player style.
+Enhances YouTube's theater mode: Fullpage Theater, an in-player title, Auto Open Theater, hiding the scrollbar and cards, closing theater with Esc, and showing the header when the mouse is near the top. Press **v** on YouTube to open its options. In theater mode the title shows once, in the bold in-player style, and YouTube's old **Scroll for details** button is back at the bottom of the player. Like the original, it turns into just the arrow after you have clicked it twice or seen it ten times. On Safari it also restores the missing arrow on YouTube's fullscreen **More videos** button.
 
 Install: [youtube-theater-plus.user.js](https://raw.githubusercontent.com/zex0s/wblockscripts/main/youtube-theater-plus.user.js)
 
