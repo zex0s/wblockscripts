@@ -21,7 +21,7 @@
 // @description:es     Mejora YouTube Theater con funciones como el modo de pantalla completa, apertura automática y más, incluyendo soporte para la nueva interfaz
 // @description:de     Erweitert YouTube Theater mit Funktionen wie Vollseiten-Theater, automatischem Öffnen und weiteren, einschließlich Unterstützung für die neue Benutzeroberfläche
 // @description:ru     Расширяет YouTube Theater функциями, такими как полноэкранный режим, автоматическое открытие и другими, включая поддержку нового интерфейса
-// @version            2.7.0
+// @version            2.7.1
 // @run-at             document-body
 // @inject-into        content
 // @match              https://www.youtube.com/*
@@ -629,46 +629,113 @@
     }
 
     /**
-     * Re-adds YouTube's old "Scroll for details" button to the player controls.
-     * Shown in fullpage theater only; fades out once the page is scrolled.
+     * YouTube's old "Scroll for details" button (2021 player and page code), shown in
+     * fullpage theater. Same markup; a click animates the page from 0 to 186px over
+     * 500ms on cubic-bezier(0.4, 0, 0.2, 1); it fades out while the page is scrolled.
+     * After 2 clicks or 10 showings (each counted once per video) it turns subtle:
+     * only the arrow, with a "Scroll for details" tooltip.
      */
-    function addScrollForDetails() {
-        const controls = document.querySelector("#movie_player .ytp-chrome-controls");
-        if (!controls || controls.querySelector(".ytp-fullerscreen-edu-button")) return;
+    const edu = {
+        clicks: await GM.getValue("edu_clicks", 0),
+        shown: await GM.getValue("edu_shown", 0),
+        button: null,
+        videoId: null,
+        wasFullpage: false,
+        clickedThisVideo: false,
+        shownThisVideo: false,
+    };
 
-        const button = document.createElement("button");
-        button.className = "ytp-fullerscreen-edu-button ytp-button";
-        button.setAttribute("aria-label", "Scroll for details");
+    function eduBump(key) {
+        GM.setValue(`edu_${key}`, ++edu[key]);
+    }
 
-        const text = document.createElement("div");
-        text.className = "ytp-fullerscreen-edu-text";
-        text.textContent = "Scroll for details";
-
-        const chevron = document.createElement("div");
-        chevron.className = "ytp-fullerscreen-edu-chevron";
-        chevron.append(
-            createNS("svg", { height: "100%", viewBox: "0 0 24 24", width: "100%" }, [
-                createNS("path", {
-                    d: "M7.41,8.59L12,13.17l4.59-4.58L18,10l-6,6l-6-6L7.41,8.59z",
-                    fill: "#fff",
-                }),
-            ])
-        );
-
-        button.append(text, chevron);
-        button.addEventListener("click", () => {
-            window.scrollBy({ top: Math.round(window.innerHeight / 3), behavior: "smooth" });
-        });
-
-        const update = () => {
-            const scrolled = window.scrollY > 0;
-            button.setAttribute("aria-hidden", String(scrolled));
-            button.tabIndex = scrolled ? -1 : 0;
+    function eduScroll(from, to, duration) {
+        const bezier = (t, p1, p2) =>
+            3 * p1 * t * (1 - t) ** 2 + 3 * p2 * t * t * (1 - t) + t ** 3;
+        const ease = (x) => {
+            let lo = 0, hi = 1, t = x;
+            for (let i = 0; i < 20; i++) {
+                t = (lo + hi) / 2;
+                if (bezier(t, 0.4, 0.2) < x) lo = t;
+                else hi = t;
+            }
+            return bezier(t, 0, 1);
         };
-        window.addEventListener("scroll", update, { passive: true });
-        update();
+        const start = performance.now();
+        const step = (now) => {
+            const p = Math.min((now - start) / duration, 1);
+            window.scrollTo(0, from + (to - from) * ease(p));
+            if (p < 1) requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+    }
 
-        controls.append(button);
+    function updateEduButton() {
+        const button = edu.button;
+        if (!button) return;
+
+        const subtle = edu.clicks >= 2 || edu.shown >= 10;
+        button.classList.toggle("ytp-fullerscreen-edu-button-subtle", subtle);
+        if (subtle) button.setAttribute("title", "Scroll for details");
+        else button.removeAttribute("title");
+
+        const hidden = !fullpage || window.scrollY > 0;
+        button.setAttribute("aria-hidden", String(hidden));
+        button.tabIndex = hidden ? -1 : 0;
+    }
+
+    function addScrollForDetails() {
+        const videoId = element.watch()?.getAttribute(attr.video_id) || null;
+        if (videoId !== edu.videoId) {
+            edu.videoId = videoId;
+            edu.clickedThisVideo = edu.shownThisVideo = false;
+        }
+        if (fullpage && !edu.wasFullpage && !edu.shownThisVideo) {
+            edu.shownThisVideo = true;
+            eduBump("shown");
+        }
+        edu.wasFullpage = fullpage;
+
+        const controls = document.querySelector("#movie_player .ytp-chrome-controls");
+        if (controls && !controls.contains(edu.button)) {
+            const button = document.createElement("button");
+            button.className = "ytp-fullerscreen-edu-button ytp-button";
+            button.setAttribute("data-priority", "2");
+            button.setAttribute("aria-label", "Scroll for details");
+
+            const text = document.createElement("div");
+            text.className = "ytp-fullerscreen-edu-text";
+            text.textContent = "Scroll for details";
+
+            const chevron = document.createElement("div");
+            chevron.className = "ytp-fullerscreen-edu-chevron";
+            chevron.append(
+                createNS("svg", { height: "100%", viewBox: "0 0 24 24", width: "100%" }, [
+                    createNS("path", {
+                        d: "M7.41,8.59L12,13.17l4.59-4.58L18,10l-6,6l-6-6L7.41,8.59z",
+                        fill: "#fff",
+                    }),
+                ])
+            );
+
+            button.append(text, chevron);
+            button.addEventListener("click", () => {
+                eduScroll(0, 186, 500);
+                if (!edu.clickedThisVideo) {
+                    edu.clickedThisVideo = true;
+                    eduBump("clicks");
+                }
+                updateEduButton();
+            });
+
+            if (!edu.button) {
+                window.addEventListener("scroll", updateEduButton, { passive: true });
+            }
+            edu.button = button;
+            controls.append(button);
+        }
+
+        updateEduButton();
     }
 
     function registerEventListener() {
