@@ -406,7 +406,8 @@
             display: flex !important;
         }
 
-        html[theater] .ytc-scroll-hint {
+        html[theater] .ytc-scroll-hint,
+        .ytp-fullscreen .ytc-scroll-hint {
             display: flex;
         }
 
