@@ -21,7 +21,7 @@
 // @description:es     Mejora YouTube Theater con funciones como el modo de pantalla completa, apertura automática y más, incluyendo soporte para la nueva interfaz
 // @description:de     Erweitert YouTube Theater mit Funktionen wie Vollseiten-Theater, automatischem Öffnen und weiteren, einschließlich Unterstützung für die neue Benutzeroberfläche
 // @description:ru     Расширяет YouTube Theater функциями, такими как полноэкранный режим, автоматическое открытие и другими, включая поддержку нового интерфейса
-// @version            2.6.1
+// @version            2.7.0
 // @run-at             document-body
 // @inject-into        content
 // @match              https://www.youtube.com/*
@@ -412,6 +412,28 @@
             filter: none !important;
         }
 
+        /* "Scroll for details": YouTube still ships the .ytp-fullerscreen-edu-* styles for
+           text and chevron, but only positions the button in fullscreen (big mode). */
+        #movie_player .ytp-fullerscreen-edu-button {
+            display: none;
+        }
+
+        html[theater] #movie_player .ytp-chrome-controls .ytp-fullerscreen-edu-button.ytp-button {
+            display: block;
+            width: auto;
+            position: absolute;
+            left: 50%;
+            transform: translateX(-50%);
+            text-align: center;
+            transition: opacity 0.25s cubic-bezier(0, 0, 0.2, 1);
+        }
+
+        html[theater] #movie_player .ytp-chrome-controls .ytp-fullerscreen-edu-button.ytp-button[aria-hidden="true"] {
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.1s cubic-bezier(0.4, 0, 1, 1);
+        }
+
         .ytc-popup-container {
             position: fixed;
             inset: 0;
@@ -606,6 +628,49 @@
         }
     }
 
+    /**
+     * Re-adds YouTube's old "Scroll for details" button to the player controls.
+     * Shown in fullpage theater only; fades out once the page is scrolled.
+     */
+    function addScrollForDetails() {
+        const controls = document.querySelector("#movie_player .ytp-chrome-controls");
+        if (!controls || controls.querySelector(".ytp-fullerscreen-edu-button")) return;
+
+        const button = document.createElement("button");
+        button.className = "ytp-fullerscreen-edu-button ytp-button";
+        button.setAttribute("aria-label", "Scroll for details");
+
+        const text = document.createElement("div");
+        text.className = "ytp-fullerscreen-edu-text";
+        text.textContent = "Scroll for details";
+
+        const chevron = document.createElement("div");
+        chevron.className = "ytp-fullerscreen-edu-chevron";
+        chevron.append(
+            createNS("svg", { height: "100%", viewBox: "0 0 24 24", width: "100%" }, [
+                createNS("path", {
+                    d: "M7.41,8.59L12,13.17l4.59-4.58L18,10l-6,6l-6-6L7.41,8.59z",
+                    fill: "#fff",
+                }),
+            ])
+        );
+
+        button.append(text, chevron);
+        button.addEventListener("click", () => {
+            window.scrollBy({ top: Math.round(window.innerHeight / 3), behavior: "smooth" });
+        });
+
+        const update = () => {
+            const scrolled = window.scrollY > 0;
+            button.setAttribute("aria-hidden", String(scrolled));
+            button.tabIndex = scrolled ? -1 : 0;
+        };
+        window.addEventListener("scroll", update, { passive: true });
+        update();
+
+        controls.append(button);
+    }
+
     function registerEventListener() {
         window.addEventListener("mousemove", mouseNearToggle);
         window.addEventListener("keydown", onEscapePress, true);
@@ -709,12 +774,14 @@
                 (mutations) => {
                     applyTheaterMode();
                     autoOpenTheater(mutations);
+                    addScrollForDetails();
                 },
                 watch,
                 { attributes: true }
             );
             watch.setAttribute(attrName, "");
             registerEventListener();
+            addScrollForDetails();
         }
     });
 })();
