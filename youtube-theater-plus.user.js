@@ -21,7 +21,7 @@
 // @description:es     Mejora YouTube Theater con funciones como el modo de pantalla completa, apertura automática y más, incluyendo soporte para la nueva interfaz
 // @description:de     Erweitert YouTube Theater mit Funktionen wie Vollseiten-Theater, automatischem Öffnen und weiteren, einschließlich Unterstützung für die neue Benutzeroberfläche
 // @description:ru     Расширяет YouTube Theater функциями, такими как полноэкранный режим, автоматическое открытие и другими, включая поддержку нового интерфейса
-// @version            2.7.7
+// @version            2.7.8
 // @run-at             document-body
 // @inject-into        content
 // @match              https://www.youtube.com/*
@@ -431,18 +431,28 @@
             position: absolute;
             z-index: 60;
             left: 50%;
-            top: 50%;
+            top: var(--edu-center, 50%);
             width: auto;
             height: auto;
             margin: 0;
             padding: 0 2px;
-            transform: translate(-50%, -50%);
+            /* What is drawn runs from the capitals' top (0.13em, Roboto at
+               line-height 1) to the arrow's tip (1.78em); centre that, 0.955em,
+               on --edu-center, the midpoint between the timeline and the bottom
+               of the page that the script sets. */
+            transform: translate(-50%, -0.955em);
             font-size: var(--edu-font, 14px);
             line-height: 1;
             overflow: visible;
             cursor: default;
             opacity: 0.9;
             transition: opacity 0.25s cubic-bezier(0, 0, 0.2, 1);
+            --edu-pad: calc((var(--yt-delhi-pill-height, 48px) - 8px - 1.65em) / 2);
+        }
+
+        html[theater] #movie_player .ytp-chrome-controls .ytp-fullerscreen-edu-button-subtle.ytp-button {
+            transform: translate(-50%, -0.2em);
+            --edu-pad: calc((var(--yt-delhi-pill-height, 48px) - 8px - 0.4em) / 2);
         }
 
         html[theater] #movie_player .ytp-chrome-controls .ytp-fullerscreen-edu-button.ytp-button:hover {
@@ -453,11 +463,11 @@
         html[theater] #movie_player .ytp-chrome-controls .ytp-fullerscreen-edu-button.ytp-button::after {
             content: "";
             position: absolute;
+            /* The same space above the text as below the arrow. */
             left: -10px;
             right: -10px;
-            top: 50%;
-            height: max(100%, calc(var(--yt-delhi-pill-height, 48px) - 8px));
-            transform: translateY(-50%);
+            top: calc(0.13em - var(--edu-pad));
+            bottom: calc(-1 * var(--edu-pad));
             border-radius: 28px;
             background-color: transparent;
             pointer-events: none;
@@ -483,17 +493,22 @@
             white-space: nowrap;
         }
 
-        /* 1.295em box (24px at 18.53px); -0.07em puts its centre 1.08em below the text's. */
+        /* The arrow alone (its svg is cropped to the path): 12 x 7.41 of the original
+           24px box at 18.53px, its centre 1.08em below the text's. */
         html[theater] #movie_player .ytp-fullerscreen-edu-button .ytp-fullerscreen-edu-chevron {
             display: block;
             flex: none;
-            width: 1.295em;
-            height: 1.295em;
-            margin: -0.07em 0 0;
+            width: 0.648em;
+            height: 0.4em;
+            margin: 0.38em 0 0;
         }
 
         html[theater] #movie_player .ytp-fullerscreen-edu-button-subtle .ytp-fullerscreen-edu-chevron {
             margin: 0;
+        }
+
+        html[theater] #movie_player .ytp-fullerscreen-edu-button-subtle.ytp-button::after {
+            top: calc(-1 * var(--edu-pad));
         }
 
         html[theater] #movie_player .ytp-fullerscreen-edu-chevron svg {
@@ -754,6 +769,17 @@
         const time = document.querySelector("#movie_player .ytp-time-current");
         if (time) button.style.setProperty("--edu-font", getComputedStyle(time).fontSize);
 
+        // Midpoint between the timeline and the bottom of the page, in the frame the
+        // button is positioned in.
+        const line = document.querySelector("#movie_player .ytp-progress-list");
+        const frame = button.offsetParent;
+        const player = document.querySelector("#movie_player");
+        if (line && frame && player) {
+            const bottom = Math.min(player.getBoundingClientRect().bottom, window.innerHeight);
+            const middle = (line.getBoundingClientRect().bottom + bottom) / 2;
+            button.style.setProperty("--edu-center", middle - frame.getBoundingClientRect().top + "px");
+        }
+
         // Name it only when the text is hidden (subtle), as the original did.
         const subtle = edu.clicks >= 2 || edu.shown >= 10;
         button.classList.toggle("ytp-fullerscreen-edu-button-subtle", subtle);
@@ -806,7 +832,8 @@
             const chevron = document.createElement("div");
             chevron.className = "ytp-fullerscreen-edu-chevron";
             chevron.append(
-                createNS("svg", { height: "100%", viewBox: "0 0 24 24", width: "100%" }, [
+                // Cropped to the arrow, so the layout sees only what is drawn.
+                createNS("svg", { height: "100%", viewBox: "6 8.59 12 7.41", width: "100%" }, [
                     createNS("path", {
                         d: "M7.41,8.59L12,13.17l4.59-4.58L18,10l-6,6l-6-6L7.41,8.59z",
                         fill: "#fff",
