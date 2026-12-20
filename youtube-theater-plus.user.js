@@ -21,7 +21,7 @@
 // @description:es     Mejora YouTube Theater con funciones como el modo de pantalla completa, apertura automática y más, incluyendo soporte para la nueva interfaz
 // @description:de     Erweitert YouTube Theater mit Funktionen wie Vollseiten-Theater, automatischem Öffnen und weiteren, einschließlich Unterstützung für die neue Benutzeroberfläche
 // @description:ru     Расширяет YouTube Theater функциями, такими как полноэкранный режим, автоматическое открытие и другими, включая поддержку нового интерфейса
-// @version            2.7.8
+// @version            2.7.9
 // @run-at             document-body
 // @inject-into        content
 // @match              https://www.youtube.com/*
@@ -431,16 +431,18 @@
             position: absolute;
             z-index: 60;
             left: 50%;
-            top: var(--edu-center, 50%);
+            /* What is drawn runs from the capitals' top (0.13em, Roboto at
+               line-height 1) to the arrow's tip (1.78em). The script sets --edu-top
+               so its centre (0.955em down; 0.2em when subtle) lands on the midpoint
+               between the timeline and the bottom of the page, in whole pixels. */
+            top: var(--edu-top, 50%);
             width: auto;
             height: auto;
             margin: 0;
             padding: 0 2px;
-            /* What is drawn runs from the capitals' top (0.13em, Roboto at
-               line-height 1) to the arrow's tip (1.78em); centre that, 0.955em,
-               on --edu-center, the midpoint between the timeline and the bottom
-               of the page that the script sets. */
-            transform: translate(-50%, -0.955em);
+            transform: translateX(-50%);
+            /* Stay on one layer, so the hover fade does not shift it. */
+            will-change: opacity;
             font-size: var(--edu-font, 14px);
             line-height: 1;
             overflow: visible;
@@ -451,7 +453,6 @@
         }
 
         html[theater] #movie_player .ytp-chrome-controls .ytp-fullerscreen-edu-button-subtle.ytp-button {
-            transform: translate(-50%, -0.2em);
             --edu-pad: calc((var(--yt-delhi-pill-height, 48px) - 8px - 0.4em) / 2);
         }
 
@@ -769,15 +770,20 @@
         const time = document.querySelector("#movie_player .ytp-time-current");
         if (time) button.style.setProperty("--edu-font", getComputedStyle(time).fontSize);
 
-        // Midpoint between the timeline and the bottom of the page, in the frame the
-        // button is positioned in.
+        // Centre what is drawn on the midpoint between the timeline and the bottom of
+        // the page: measure where it is now and move it by the difference, so it does
+        // not matter which element the browser positions it against.
         const line = document.querySelector("#movie_player .ytp-progress-list");
-        const frame = button.offsetParent;
         const player = document.querySelector("#movie_player");
-        if (line && frame && player) {
+        if (line && player && button.offsetParent) {
+            const style = getComputedStyle(button);
             const bottom = Math.min(player.getBoundingClientRect().bottom, window.innerHeight);
             const middle = (line.getBoundingClientRect().bottom + bottom) / 2;
-            button.style.setProperty("--edu-center", middle - frame.getBoundingClientRect().top + "px");
+            const drawn =
+                button.getBoundingClientRect().top +
+                (subtle ? 0.2 : 0.955) * parseFloat(style.fontSize);
+            const top = Math.round(parseFloat(style.top) + middle - drawn);
+            button.style.setProperty("--edu-top", top + "px");
         }
 
         // Name it only when the text is hidden (subtle), as the original did.
