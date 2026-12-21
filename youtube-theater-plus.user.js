@@ -21,7 +21,7 @@
 // @description:es     Mejora YouTube Theater con funciones como el modo de pantalla completa, apertura automática y más, incluyendo soporte para la nueva interfaz
 // @description:de     Erweitert YouTube Theater mit Funktionen wie Vollseiten-Theater, automatischem Öffnen und weiteren, einschließlich Unterstützung für die neue Benutzeroberfläche
 // @description:ru     Расширяет YouTube Theater функциями, такими как полноэкранный режим, автоматическое открытие и другими, включая поддержку нового интерфейса
-// @version            2.7.19
+// @version            2.8.0
 // @run-at             document-body
 // @inject-into        content
 // @match              https://www.youtube.com/*
@@ -757,6 +757,50 @@
         requestAnimationFrame(step);
     }
 
+    // YouTube only drives its tooltip for its own buttons, so build one from its
+    // classes, as the PiP script does; aria-hidden toggles it with YouTube's fade.
+    // Shown in subtle mode only, as the original did (otherwise the text says it).
+    let eduTip = null;
+
+    function showEduTip() {
+        const button = edu.button;
+        const player = button?.closest(".html5-video-player");
+        const row = player?.querySelector(".ytp-play-button");
+        if (!row || !button.classList.contains("ytp-fullerscreen-edu-button-subtle")) return;
+        // YouTube's own buttons show no tooltip while a player menu is open.
+        const menuOpen = [...player.querySelectorAll(".ytp-popup:not(.ytp-unmute)")].some(
+            (p) => getComputedStyle(p).display !== "none"
+        );
+        if (menuOpen) return;
+        if (!eduTip) {
+            const el = (tag, cls) => Object.assign(document.createElement(tag), { className: cls });
+            const text = el("span", "ytp-tooltip-text");
+            text.textContent = "Scroll for details";
+            const bottom = el("div", "ytp-tooltip-bottom-text");
+            bottom.append(text);
+            const wrapper = el("div", "ytp-tooltip-text-wrapper");
+            wrapper.append(bottom);
+            eduTip = el("div", "ytp-tooltip ytp-bottom");
+            eduTip.append(wrapper, el("div", "ytp-tooltip-bg"));
+            eduTip.style.maxWidth = "300px";
+        }
+        if (eduTip.parentElement !== player) player.append(eduTip);
+        eduTip.setAttribute("aria-hidden", "true");
+        const b = button.getBoundingClientRect();
+        const r = row.getBoundingClientRect();
+        const p = player.getBoundingClientRect();
+        const w = eduTip.offsetWidth;
+        eduTip.style.left = Math.min(Math.max(b.left - p.left + b.width / 2 - w / 2, 12), p.width - w - 12) + "px";
+        // Level with YouTube's own control tooltips: 22px above the row's buttons
+        // (measured for the PiP script), not above this smaller pill.
+        eduTip.style.top = r.top - p.top - eduTip.offsetHeight - 22 + "px";
+        eduTip.removeAttribute("aria-hidden");
+    }
+
+    function hideEduTip() {
+        eduTip?.setAttribute("aria-hidden", "true");
+    }
+
     function updateEduButton() {
         const button = edu.button;
         if (!button) return;
@@ -768,10 +812,9 @@
         // Name it only when the text is hidden (subtle), as the original did.
         const subtle = edu.clicks >= 2 || edu.shown >= 10;
         button.classList.toggle("ytp-fullerscreen-edu-button-subtle", subtle);
-        for (const name of ["title", "aria-label"]) {
-            if (subtle) button.setAttribute(name, "Scroll for details");
-            else button.removeAttribute(name);
-        }
+        // No title: the YouTube-style tooltip replaces the browser's own.
+        if (subtle) button.setAttribute("aria-label", "Scroll for details");
+        else button.removeAttribute("aria-label");
 
         // Where the font puts its baseline and capitals inside the text's 1em line
         // box differs between browsers, so read it from the font itself.
@@ -809,6 +852,7 @@
         }
 
         const hidden = !fullpage || window.scrollY > 0;
+        if (hidden) hideEduTip();
         button.setAttribute("aria-hidden", String(hidden));
         button.tabIndex = hidden ? -1 : 0;
     }
@@ -838,6 +882,8 @@
             for (const type of ["mouseover", "mouseout", "pointerover", "pointerout"]) {
                 button.addEventListener(type, (ev) => ev.stopPropagation());
             }
+            button.addEventListener("mouseenter", showEduTip);
+            button.addEventListener("mouseleave", hideEduTip);
             button.addEventListener("keydown", (ev) => {
                 if (ev.key === "Enter" || ev.key === " ") {
                     ev.preventDefault();
@@ -863,6 +909,7 @@
 
             button.append(text, chevron);
             button.addEventListener("click", () => {
+                hideEduTip();
                 eduScroll(0, 186, 500);
                 if (!edu.clickedThisVideo) {
                     edu.clickedThisVideo = true;
