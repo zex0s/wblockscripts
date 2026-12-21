@@ -21,7 +21,7 @@
 // @description:es     Mejora YouTube Theater con funciones como el modo de pantalla completa, apertura automática y más, incluyendo soporte para la nueva interfaz
 // @description:de     Erweitert YouTube Theater mit Funktionen wie Vollseiten-Theater, automatischem Öffnen und weiteren, einschließlich Unterstützung für die neue Benutzeroberfläche
 // @description:ru     Расширяет YouTube Theater функциями, такими как полноэкранный режим, автоматическое открытие и другими, включая поддержку нового интерфейса
-// @version            2.7.16
+// @version            2.7.17
 // @run-at             document-body
 // @inject-into        content
 // @match              https://www.youtube.com/*
@@ -768,13 +768,18 @@
         requestAnimationFrame(step);
     }
 
-    // TEMPORARY diagnostics (2.7.16): report in the button's accessible name what
+    // TEMPORARY diagnostics (2.7.17): report in the button's accessible name what
     // the placement step saw, readable from the accessibility tree. Remove after.
     function updateEduButton() {
         try {
             updateEduButtonInner();
         } catch (err) {
-            edu.button?.setAttribute("aria-label", `Scroll for details | v2.7.16 error: ${err && err.message}`);
+            const diag = document.createElement("div");
+            diag.style.cssText =
+                "position:fixed;bottom:120px;left:50%;transform:translateX(-50%);z-index:99999;" +
+                "font:12px monospace;color:#f66;background:#000;padding:2px 4px";
+            diag.textContent = `edu error: ${err && err.message}`;
+            document.body.append(diag);
         }
     }
 
@@ -811,13 +816,13 @@
             button.style.setProperty("--edu-cap", capOffset + "px");
         }
 
-        // Centre what is drawn (capitals' top to arrow tip) on the play icon's
+        // Centre what is drawn (capitals' top to arrow tip) on the play button's
         // centre, which sits midway between the timeline and the bottom of the bar.
-        // Measure both and move the button by the difference, twice so it settles at
-        // once, whatever element the browser positions it against.
-        const row =
-            document.querySelector("#movie_player .ytp-play-button svg path") ||
-            document.querySelector("#movie_player .ytp-play-button");
+        // The button element itself: the first path inside it can be a hidden shape
+        // in some player variants. Measure both and move the button by the
+        // difference, twice so it settles at once, whatever element the browser
+        // positions it against.
+        const row = document.querySelector("#movie_player .ytp-play-button");
         // getClientRects, not offsetParent: Safari reports offsetParent as null for
         // the button (as wBlock runs the script), which skipped this entirely.
         for (let i = 0; i < 2 && row && arrow && button.getClientRects().length; i++) {
@@ -830,20 +835,27 @@
             button.style.setProperty("--edu-top", top + "px");
         }
 
+        // TEMPORARY (2.7.17): measurements shown in small text above the button.
         {
             const r = row?.getBoundingClientRect();
+            const p = document.querySelector("#movie_player .ytp-play-button svg path")?.getBoundingClientRect();
             const a = arrow?.getBoundingClientRect();
             const b = button.getBoundingClientRect();
             const f = (n) => (n == null ? "na" : Math.round(n * 10) / 10);
             edu.runs = (edu.runs || 0) + 1;
-            button.setAttribute(
-                "aria-label",
-                `Scroll for details | v2.7.16 runs=${edu.runs} rects=${button.getClientRects().length}` +
-                    ` row=${row ? row.tagName : "none"} rowTB=${f(r?.top)},${f(r?.bottom)}` +
-                    ` arrowB=${f(a?.bottom)} btnT=${f(b.top)} textT=${f(text.getBoundingClientRect().top)}` +
-                    ` fs=${f(fs)} base=${f(baseline)} cap=${f(capOffset)} top=${button.style.getPropertyValue("--edu-top") || "unset"}` +
-                    ` cssTop=${getComputedStyle(button).top} fullpage=${fullpage}`
-            );
+            let diag = button.querySelector(".edu-diag");
+            if (!diag) {
+                diag = document.createElement("div");
+                diag.className = "edu-diag";
+                diag.style.cssText =
+                    "position:absolute;bottom:calc(100% + 30px);left:50%;transform:translateX(-50%);" +
+                    "white-space:nowrap;font:12px/1.3 monospace;color:#ff0;background:#000;padding:2px 4px;pointer-events:none";
+                button.append(diag);
+            }
+            diag.textContent =
+                `runs ${edu.runs} | play ${f(r?.top)}-${f(r?.bottom)} | path ${f(p?.top)}-${f(p?.bottom)}` +
+                ` | btn ${f(b.top)}-${f(b.bottom)} | arrowB ${f(a?.bottom)} | top ${button.style.getPropertyValue("--edu-top") || "unset"}` +
+                ` | css ${getComputedStyle(button).top} | base ${f(baseline)} cap ${f(capOffset)} fs ${f(fs)}`;
         }
 
         const hidden = !fullpage || window.scrollY > 0;
