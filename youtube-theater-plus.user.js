@@ -21,7 +21,7 @@
 // @description:es     Mejora YouTube Theater con funciones como el modo de pantalla completa, apertura automática y más, incluyendo soporte para la nueva interfaz
 // @description:de     Erweitert YouTube Theater mit Funktionen wie Vollseiten-Theater, automatischem Öffnen und weiteren, einschließlich Unterstützung für die neue Benutzeroberfläche
 // @description:ru     Расширяет YouTube Theater функциями, такими как полноэкранный режим, автоматическое открытие и другими, включая поддержку нового интерфейса
-// @version            2.7.18
+// @version            2.7.19
 // @run-at             document-body
 // @inject-into        content
 // @match              https://www.youtube.com/*
@@ -413,13 +413,13 @@
         }
 
         /* "Scroll for details", as in YouTube's 2021 player: text in the bar's font
-           size (the time display's), a 24/18.53em arrow whose centre sat 1.08em
-           below the text's, .9 opacity and 1 on hover. Today's bar sizes every
-           control svg to 48px and lets .ytp-left-controls (z-index 59) cover the
-           middle, so the layout is pinned here: text and arrow stacked and centred
-           in the bar like the other controls, sized only from --edu-font (the time
-           display's size, set by the script), so page zoom keeps the proportions.
-           On hover it also gets the pill today's text buttons (chapter title) show. */
+           size (the time display's), the arrow under it, .9 opacity and 1 on
+           hover, and after 2 clicks or 10 showings only the arrow ("subtle").
+           Today's bar sizes every control svg to 48px and lets .ytp-left-controls
+           (z-index 59) cover the middle, so the layout is pinned here. The
+           button's own box is the hover pill (today's text-button style), so all
+           of the highlight is clickable; the script sets --edu-top so what is
+           drawn is centred on the play button. */
         #movie_player .ytp-fullerscreen-edu-button {
             display: none;
         }
@@ -431,15 +431,15 @@
             position: absolute;
             z-index: 60;
             left: 50%;
-            /* What is drawn runs from the capitals' top (0.13em, Roboto at
-               line-height 1) to the arrow's tip (1.78em). The script sets --edu-top
-               so its centre lands on the control row's centre (the play button's),
-               in whole pixels. */
             top: var(--edu-top, 0px);
             width: auto;
             height: auto;
             margin: 0;
-            padding: 0 2px;
+            /* The same space above the capitals (--edu-cap into the text box) as
+               below the arrow, filling a pill as tall as YouTube's. */
+            padding: calc(var(--edu-pad) - var(--edu-cap, 0.13em)) 12px var(--edu-pad);
+            border-radius: 28px;
+            background-color: transparent;
             transform: translateX(-50%);
             /* Stay on one layer, so the hover fade does not shift it. */
             will-change: opacity;
@@ -448,7 +448,9 @@
             overflow: visible;
             cursor: default;
             opacity: 0.9;
-            transition: opacity 0.25s cubic-bezier(0, 0, 0.2, 1);
+            transition:
+                opacity 0.25s cubic-bezier(0, 0, 0.2, 1),
+                background-color 0.2s cubic-bezier(0.05, 0, 0, 1);
             /* Drawn height: capitals' top (--edu-cap) to the arrow's tip. */
             --edu-pad: calc(
                 (var(--yt-delhi-pill-height, 48px) - 8px
@@ -457,33 +459,19 @@
         }
 
         html[theater] #movie_player .ytp-chrome-controls .ytp-fullerscreen-edu-button-subtle.ytp-button {
+            padding: var(--edu-pad) calc((var(--yt-delhi-pill-height, 48px) - 8px - 0.648em) / 2);
             --edu-pad: calc((var(--yt-delhi-pill-height, 48px) - 8px - 0.4em) / 2);
         }
 
         html[theater] #movie_player .ytp-chrome-controls .ytp-fullerscreen-edu-button.ytp-button:hover {
             opacity: 1;
-            transition: opacity 0.1s cubic-bezier(0, 0, 0.2, 1);
-        }
-
-        html[theater] #movie_player .ytp-chrome-controls .ytp-fullerscreen-edu-button.ytp-button::after {
-            content: "";
-            position: absolute;
-            /* The same space above the text as below the arrow. */
-            left: -10px;
-            right: -10px;
-            top: calc(var(--edu-cap, 0.13em) - var(--edu-pad));
-            bottom: calc(-1 * var(--edu-pad));
-            border-radius: 28px;
-            background-color: transparent;
-            pointer-events: none;
-            transition: background-color 0.2s cubic-bezier(0.05, 0, 0, 1);
-        }
-
-        html[theater] #movie_player .ytp-chrome-controls .ytp-fullerscreen-edu-button.ytp-button:hover::after {
             background-color: var(--yt-sys-color-baseline--overlay-button-secondary, rgba(255, 255, 255, 0.1));
+            transition:
+                opacity 0.1s cubic-bezier(0, 0, 0.2, 1),
+                background-color 0.2s cubic-bezier(0.05, 0, 0, 1);
         }
 
-        html[theater] #movie_player .ytp-chrome-controls .ytp-fullerscreen-edu-button.ytp-button:active::after {
+        html[theater] #movie_player .ytp-chrome-controls .ytp-fullerscreen-edu-button.ytp-button:active {
             background-color: var(--yt-sys-color-baseline--overlay-tonal-hover, rgba(255, 255, 255, 0.2));
         }
 
@@ -510,12 +498,13 @@
             margin: var(--edu-gap, 0.38em) 0 0;
         }
 
-        html[theater] #movie_player .ytp-fullerscreen-edu-button-subtle .ytp-fullerscreen-edu-chevron {
-            margin: 0;
+        /* Subtle: only the arrow. (The rule above would otherwise keep the text.) */
+        html[theater] #movie_player .ytp-fullerscreen-edu-button-subtle .ytp-fullerscreen-edu-text {
+            display: none;
         }
 
-        html[theater] #movie_player .ytp-fullerscreen-edu-button-subtle.ytp-button::after {
-            top: calc(-1 * var(--edu-pad));
+        html[theater] #movie_player .ytp-fullerscreen-edu-button-subtle .ytp-fullerscreen-edu-chevron {
+            margin: 0;
         }
 
         html[theater] #movie_player .ytp-fullerscreen-edu-chevron svg {
@@ -768,22 +757,7 @@
         requestAnimationFrame(step);
     }
 
-    // TEMPORARY diagnostics (2.7.17): report in the button's accessible name what
-    // the placement step saw, readable from the accessibility tree. Remove after.
     function updateEduButton() {
-        try {
-            updateEduButtonInner();
-        } catch (err) {
-            const diag = document.createElement("div");
-            diag.style.cssText =
-                "position:fixed;bottom:120px;left:50%;transform:translateX(-50%);z-index:99999;" +
-                "font:12px monospace;color:#f66;background:#000;padding:2px 4px";
-            diag.textContent = `edu error: ${err && err.message}`;
-            document.body.append(diag);
-        }
-    }
-
-    function updateEduButtonInner() {
         const button = edu.button;
         if (!button) return;
 
@@ -823,9 +797,7 @@
         // difference, twice so it settles at once, whatever element the browser
         // positions it against.
         const row = document.querySelector("#movie_player .ytp-play-button");
-        // Only while it is laid out (measured height), not offsetParent or
-        // getClientRects: as wBlock runs the script in Safari, both gates skipped this.
-        edu.loop = [];
+        // Only while it is laid out (shown in fullpage theater).
         for (let i = 0; i < 2 && row && arrow && button.getBoundingClientRect().height > 0; i++) {
             const r = row.getBoundingClientRect();
             const a = arrow.getBoundingClientRect();
@@ -834,31 +806,6 @@
             const current = parseFloat(button.style.getPropertyValue("--edu-top")) || 0;
             const next = Math.round(current + (r.top + r.bottom) / 2 - drawn);
             button.style.setProperty("--edu-top", next + "px");
-            edu.loop.push(`${current}>${next}`);
-        }
-
-        // TEMPORARY (2.7.17): measurements shown in small text above the button.
-        {
-            const r = row?.getBoundingClientRect();
-            const p = document.querySelector("#movie_player .ytp-play-button svg path")?.getBoundingClientRect();
-            const a = arrow?.getBoundingClientRect();
-            const b = button.getBoundingClientRect();
-            const f = (n) => (n == null ? "na" : Math.round(n * 10) / 10);
-            edu.runs = (edu.runs || 0) + 1;
-            let diag = button.querySelector(".edu-diag");
-            if (!diag) {
-                diag = document.createElement("div");
-                diag.className = "edu-diag";
-                diag.style.cssText =
-                    "position:absolute;bottom:calc(100% + 30px);left:50%;transform:translateX(-50%);" +
-                    "white-space:nowrap;font:12px/1.3 monospace;color:#ff0;background:#000;padding:2px 4px;pointer-events:none";
-                button.append(diag);
-            }
-            diag.textContent =
-                `runs ${edu.runs} | loop ${edu.loop.join(" ") || "skipped"} rects ${button.getClientRects().length}` +
-                ` | play ${f(r?.top)}-${f(r?.bottom)} | path ${f(p?.top)}-${f(p?.bottom)}` +
-                ` | btn ${f(b.top)}-${f(b.bottom)} | arrowB ${f(a?.bottom)} | top ${button.style.getPropertyValue("--edu-top") || "unset"}` +
-                ` | css ${getComputedStyle(button).top} | base ${f(baseline)} cap ${f(capOffset)} fs ${f(fs)}`;
         }
 
         const hidden = !fullpage || window.scrollY > 0;
