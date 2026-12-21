@@ -21,7 +21,7 @@
 // @description:es     Mejora YouTube Theater con funciones como el modo de pantalla completa, apertura automática y más, incluyendo soporte para la nueva interfaz
 // @description:de     Erweitert YouTube Theater mit Funktionen wie Vollseiten-Theater, automatischem Öffnen und weiteren, einschließlich Unterstützung für die neue Benutzeroberfläche
 // @description:ru     Расширяет YouTube Theater функциями, такими как полноэкранный режим, автоматическое открытие и другими, включая поддержку нового интерфейса
-// @version            2.7.17
+// @version            2.7.18
 // @run-at             document-body
 // @inject-into        content
 // @match              https://www.youtube.com/*
@@ -823,16 +823,18 @@
         // difference, twice so it settles at once, whatever element the browser
         // positions it against.
         const row = document.querySelector("#movie_player .ytp-play-button");
-        // getClientRects, not offsetParent: Safari reports offsetParent as null for
-        // the button (as wBlock runs the script), which skipped this entirely.
-        for (let i = 0; i < 2 && row && arrow && button.getClientRects().length; i++) {
+        // Only while it is laid out (measured height), not offsetParent or
+        // getClientRects: as wBlock runs the script in Safari, both gates skipped this.
+        edu.loop = [];
+        for (let i = 0; i < 2 && row && arrow && button.getBoundingClientRect().height > 0; i++) {
             const r = row.getBoundingClientRect();
             const a = arrow.getBoundingClientRect();
             const capTop = text.getBoundingClientRect().top + (baseline > 0 ? capOffset : 0.13 * fs);
             const drawn = ((subtle ? a.top : capTop) + a.bottom) / 2;
             const current = parseFloat(button.style.getPropertyValue("--edu-top")) || 0;
-            const top = Math.round(current + (r.top + r.bottom) / 2 - drawn);
-            button.style.setProperty("--edu-top", top + "px");
+            const next = Math.round(current + (r.top + r.bottom) / 2 - drawn);
+            button.style.setProperty("--edu-top", next + "px");
+            edu.loop.push(`${current}>${next}`);
         }
 
         // TEMPORARY (2.7.17): measurements shown in small text above the button.
@@ -853,7 +855,8 @@
                 button.append(diag);
             }
             diag.textContent =
-                `runs ${edu.runs} | play ${f(r?.top)}-${f(r?.bottom)} | path ${f(p?.top)}-${f(p?.bottom)}` +
+                `runs ${edu.runs} | loop ${edu.loop.join(" ") || "skipped"} rects ${button.getClientRects().length}` +
+                ` | play ${f(r?.top)}-${f(r?.bottom)} | path ${f(p?.top)}-${f(p?.bottom)}` +
                 ` | btn ${f(b.top)}-${f(b.bottom)} | arrowB ${f(a?.bottom)} | top ${button.style.getPropertyValue("--edu-top") || "unset"}` +
                 ` | css ${getComputedStyle(button).top} | base ${f(baseline)} cap ${f(capOffset)} fs ${f(fs)}`;
         }
