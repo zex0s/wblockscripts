@@ -21,7 +21,7 @@
 // @description:es     Mejora YouTube Theater con funciones como el modo de pantalla completa, apertura automática y más, incluyendo soporte para la nueva interfaz
 // @description:de     Erweitert YouTube Theater mit Funktionen wie Vollseiten-Theater, automatischem Öffnen und weiteren, einschließlich Unterstützung für die neue Benutzeroberfläche
 // @description:ru     Расширяет YouTube Theater функциями, такими как полноэкранный режим, автоматическое открытие и другими, включая поддержку нового интерфейса
-// @version            2.7.15
+// @version            2.7.16
 // @run-at             document-body
 // @inject-into        content
 // @match              https://www.youtube.com/*
@@ -768,7 +768,17 @@
         requestAnimationFrame(step);
     }
 
+    // TEMPORARY diagnostics (2.7.16): report in the button's accessible name what
+    // the placement step saw, readable from the accessibility tree. Remove after.
     function updateEduButton() {
+        try {
+            updateEduButtonInner();
+        } catch (err) {
+            edu.button?.setAttribute("aria-label", `Scroll for details | v2.7.16 error: ${err && err.message}`);
+        }
+    }
+
+    function updateEduButtonInner() {
         const button = edu.button;
         if (!button) return;
 
@@ -818,6 +828,22 @@
             const current = parseFloat(button.style.getPropertyValue("--edu-top")) || 0;
             const top = Math.round(current + (r.top + r.bottom) / 2 - drawn);
             button.style.setProperty("--edu-top", top + "px");
+        }
+
+        {
+            const r = row?.getBoundingClientRect();
+            const a = arrow?.getBoundingClientRect();
+            const b = button.getBoundingClientRect();
+            const f = (n) => (n == null ? "na" : Math.round(n * 10) / 10);
+            edu.runs = (edu.runs || 0) + 1;
+            button.setAttribute(
+                "aria-label",
+                `Scroll for details | v2.7.16 runs=${edu.runs} rects=${button.getClientRects().length}` +
+                    ` row=${row ? row.tagName : "none"} rowTB=${f(r?.top)},${f(r?.bottom)}` +
+                    ` arrowB=${f(a?.bottom)} btnT=${f(b.top)} textT=${f(text.getBoundingClientRect().top)}` +
+                    ` fs=${f(fs)} base=${f(baseline)} cap=${f(capOffset)} top=${button.style.getPropertyValue("--edu-top") || "unset"}` +
+                    ` cssTop=${getComputedStyle(button).top} fullpage=${fullpage}`
+            );
         }
 
         const hidden = !fullpage || window.scrollY > 0;
